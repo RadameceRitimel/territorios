@@ -310,7 +310,8 @@ const doneSince = (blocks, day) => blocks.filter((b) => b.records.some((x) => x.
 const byNumber = (a, b) => a.number.localeCompare(b.number, 'pt-BR', { numeric: true });
 const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const bar = (t) => `<div class="bar" aria-hidden="true"><i style="width:${(100 * t.done) / (t.total || 1)}%"></i><b style="width:${(100 * t.partial) / (t.total || 1)}%"></b></div>`;
-const percent = (t) => (t.total ? Math.round((100 * t.done) / t.total) : 0);
+// Só chega a 100 quando não falta nada, e o começo aparece como 0,1.
+const percent = (t) => { const p = t.total ? (100 * t.done) / t.total : 0; return p > 0 && p < 1 ? Math.max(0.1, p).toFixed(1).replace('.', ',') : Math.floor(p); };
 const yearName = () => { const y = +state.year.slice(0, 4); return `${y}/${y + 1}`; };
 const progress = (t) => (t.total ? `${t.done} de ${plural(t.total, 'quadra feita', 'quadras feitas')}${t.partial ? `, ${t.partial} em parte` : ''}` : 'Nenhuma quadra no mapa');
 
@@ -357,7 +358,7 @@ async function wholeMap(all, blocks, border) {
       const open = () => (t ? go(`territorio-${t.id}`) : toast(`Este é do ${teamName(spot.group).replace(/^G/, 'g')}.`));
       // No mesmo grupo a cor é uma só: o tom alterna para separar um território do vizinho.
       const style = { color, weight: lit ? 2 : 1, opacity: lit ? 1 : 0.5, fillOpacity: (!lit ? 0.12 : state.groups?.length && i % 2 && !byWork ? 0.72 : 0.45) * strength };
-      const look = (n) => (byWork ? { ...style, fillColor: markColor(spot.marks[n]), fillOpacity: Math.min(1, (lit ? 0.62 : 0.12) * strength) } : style);
+      const look = (n) => (byWork ? { ...style, weight: 1, fillColor: markColor(spot.marks[n]), fillOpacity: Math.min(1, (lit ? 0.62 : 0.12) * strength) } : style);
       spot.shapes.forEach((s, n) => (s.length > 2 ? L.polygon(s, look(n)) : L.circleMarker(s[0], { ...look(n), radius: 9 })).on('click', open).addTo(layer));
       if (!lit) return;
       const centers = spot.shapes.map((s) => L.latLngBounds(s).getCenter()), avg = L.latLng(centers.reduce((n, c) => n + c.lat, 0) / centers.length, centers.reduce((n, c) => n + c.lng, 0) / centers.length);
@@ -601,7 +602,7 @@ async function outingsPage(_, current) {
   const free = holidays(now).filter(([day]) => day <= shift(now, 120) && !outings.some((o) => o.on_date === day)).slice(0, 3);
   const item = (p, i, all) => {
     const ready = p.total > 0 && (p.done >= p.total || (p.year >= p.total && p.done > 0));
-    const work = p.block_id ? (ready ? 'Feita' : 'Ainda não foi feita') : p.done ? `${p.done} de ${plural(p.total, 'quadra feita', 'quadras feitas')} desde ${br(p.added_on)}` : `Na lista desde ${br(p.added_on)}. ${Math.round((100 * p.year) / (p.total || 1))}% feito no ano`;
+    const work = p.block_id ? (ready ? 'Feita' : 'Ainda não foi feita') : p.done ? `${p.done} de ${plural(p.total, 'quadra feita', 'quadras feitas')} desde ${br(p.added_on)}` : `Na lista desde ${br(p.added_on)}. ${percent({ total: p.total, done: p.year })}% feito no ano`;
     return `<li class="plan ${ready ? 'ready' : ''}"><div>${p.territory_id ? `<a href="#territorio-${p.territory_id}"><b>${h(p.number)}${p.name ? ` · ${h(p.name)}` : ''}</b>${p.block_id ? `<br>Quadra ${h(p.label)}` : ''}</a>` : ''}${p.note ? `<p class="pre small">${h(p.note)}</p>` : ''}
       ${p.territory_id ? `<small class="muted">${ready ? '✓ Concluído. ' : ''}${work}</small>${p.block_id ? '' : bar({ total: p.total, done: p.done, partial: 0 })}` : ''}</div>
       ${lead ? `<div class="row tools"><button class="btn" data-up="${p.id}" aria-label="Subir" ${i ? '' : 'disabled'}>↑</button><button class="btn" data-down="${p.id}" aria-label="Descer" ${i < all.length - 1 ? '' : 'disabled'}>↓</button><button class="btn bad" data-off="${p.id}">Tirar</button></div>` : ''}</li>`;

@@ -95,4 +95,4 @@ div.record:not(.card){border-top:1px solid var(--line);padding-top:12px}
 .turn{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 48px;gap:8px}.turn .btn{padding:0}
 main[inert]{opacity:.55;transition:opacity .2s .3s}
 .total{flex-wrap:nowrap}.total .big{flex:none}
-#teams{flex-wrap:nowrap;overflow-x:auto;padding:3px;margin:-3px}#teams .btn{flex:none}
+@media(max-width:700px){#teams{flex-wrap:nowrap;overflow-x:auto;padding:3px;margin:-3px;scrollbar-width:none}#teams .btn{flex:none}}
