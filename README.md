@@ -12,9 +12,9 @@ cria os acessos e marca o que já foi feito.
 
 1. Crie uma conta gratuita no [GitHub](https://github.com/signup) e outra no [Cloudflare](https://dash.cloudflare.com/sign-up).
 2. Clique no botão **Deploy to Cloudflare**, acima.
-3. Entre no Cloudflare e ligue a sua conta do GitHub quando ele pedir.
-4. Deixe tudo como está e confirme a publicação. Espere terminar.
-5. Abra o endereço que aparece, terminado em `workers.dev`.
+3. Em **Git account**, escolha a sua conta do GitHub. Se ela não aparecer, use **New GitHub connection** e autorize.
+4. Deixe o resto como está e clique em **Deploy** (ou **Implantar**, se a página estiver em português). Leva cerca de um minuto.
+5. Abra o endereço do app, terminado em `workers.dev`. Ele aparece em **Domains** (ou **Domínios**).
 6. **Abra logo e toque em "Começar uma congregação".** Quem faz isso primeiro vira o administrador; depois ninguém mais consegue criar outra ali.
 
 Daí em diante, tudo é feito no próprio app. Para as outras pessoas, use **Menu > Pessoas e acessos**:
