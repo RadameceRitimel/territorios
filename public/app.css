@@ -76,3 +76,5 @@ dialog .stack{gap:14px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Altura fixa: se a dica mudasse de tamanho, o mapa sairia do lugar entre um toque e outro. */
 #tip{min-height:calc(4.5em + 24px)}
+[hidden]{display:none!important}
+.head.wrap{flex-wrap:wrap}.head.wrap h1{flex:1 0 auto}

@@ -224,7 +224,7 @@ function readTerritory(body) {
     number: text(body.number, 20, 'Número'), name: text(body.name, 100, 'Nome', false), notes: text(body.notes, 2000, 'Observações', false),
     kind, imageId: kind === 'image' ? String(body.imageId || '') || bad('Escolha a foto do mapa.') : null,
     imgW: kind === 'image' ? size(body.imgW) : null, imgH: kind === 'image' ? size(body.imgH) : null,
-    view: kind === 'map' && v && isPoint(v.center) && Number.isFinite(v.zoom) ? JSON.stringify({ center: v.center, zoom: v.zoom }) : null,
+    view: kind === 'map' && v && isPoint(v.center) && Number.isFinite(v.zoom) ? JSON.stringify({ center: v.center, zoom: v.zoom, border: v.border ? points(v.border, 200) : undefined }) : null,
     blocks: blocks.map((b) => ({ ...b, label: text(b.label, 20, 'Número da quadra'), shape: JSON.stringify(points(b.shape, 200)) })),
   };
 }

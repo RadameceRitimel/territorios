@@ -1,4 +1,6 @@
 /* global L */
+import { readBorders, fetchStreets, suggest, contains, areaKm2, findTowns, group, placeName } from './quadras.js';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const h = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -101,7 +103,7 @@ async function buildMap(slot, el, t, image) {
     const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© colaboradores do OpenStreetMap' });
     sat.addTo(map);
     L.control.layers({ Satélite: sat, Ruas: streets }).addTo(map);
-    const pts = t.blocks.flatMap((b) => b.shape);
+    const pts = [...t.blocks.flatMap((b) => b.shape), ...(t.view?.border || [])];
     if (pts.length > 1) home = L.latLngBounds(pts).pad(0.15);
   }
   maps[slot] = map;
@@ -122,6 +124,7 @@ function drawBlock(layer, block, onClick) {
   if (onClick) { area?.on('click', onClick); tag.on('click', onClick); }
   drawStrokes(layer, block.strokes || []);
 }
+const drawBorder = (layer, t) => { if (t.view?.border) L.polygon(t.view.border, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(layer); };
 const drawStrokes = (layer, strokes) => strokes.forEach((line) => L.polyline(line, { color: '#e02020', weight: 6, opacity: 0.85, interactive: false }).addTo(layer));
 
 // Desenho livre com o dedo. O mapa continua visível por baixo e só para de se mover.
@@ -279,10 +282,10 @@ const pages = {
     if (!all.length) {
       view.innerHTML = `<div class="narrow"><div class="card"><h1>${admin ? 'Vamos cadastrar o primeiro território' : 'Nenhum território ainda'}</h1>
         <p>${admin ? 'Você pode usar uma foto do cartão que já tem ou marcar as quadras direto na imagem de satélite.' : 'Quando o administrador cadastrar os territórios, eles aparecem aqui.'}</p>
-        ${admin ? '<a class="btn main" href="#editar">Cadastrar território</a>' : ''}</div></div>`;
+        ${admin ? '<a class="btn main" href="#sugerir">Sugerir com arquivo do Google My Maps</a><a class="btn" href="#editar">Cadastrar território</a>' : ''}</div></div>`;
       return;
     }
-    view.innerHTML = `<div class="head"><h1>Territórios</h1>${admin ? '<a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
+    view.innerHTML = `<div class="head wrap"><h1>Territórios</h1>${admin ? '<a class="btn" href="#sugerir">Sugerir</a><a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
       <div class="stack"><input type="search" id="q" placeholder="Procurar número, nome ou pessoa" aria-label="Procurar" value="${h(query)}">
       <div class="row" id="filters">${FILTERS.map(([k, name]) => `<button class="btn" data-k="${k}">${name}</button>`).join('')}</div></div><div class="list"></div>`;
     const draw = () => {
@@ -317,7 +320,7 @@ const pages = {
       if ($('#clear')) $('#clear').onclick = () => confirmBox({ title: 'Limpar as marcações?', text: 'Todas as quadras voltam para "Falta fazer" e as observações delas são apagadas. Não dá para desfazer.', action: 'Limpar', danger: true, run: async () => { await api('clear', { id: t.id }); render(); } });
     }
     const map = await buildMap('page', $('#map'), t);
-    if (map) t.blocks.forEach((b) => drawBlock(map, b, () => markDialog(t, b)));
+    if (map) { drawBorder(map, t); t.blocks.forEach((b) => drawBlock(map, b, () => markDialog(t, b))); }
   },
 
   menu() {
@@ -403,18 +406,105 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+let wholeBorder = null;
+function pickArea(areas, title, use) {
+  if (areas.length === 1) { use(areas[0]); return; }
+  openDialog(`<h2>${title}</h2><p>O arquivo tem ${areas.length} áreas.</p>${areas.map((a, i) => `<button class="btn" data-i="${i}">${h(a.name || `Área ${i + 1}`)}</button>`).join('')}<button class="btn plain" data-close>Cancelar</button>`);
+  // Espera a janela terminar de fechar, porque a escolha pode abrir outra.
+  $$('[data-i]', dialog).forEach((b) => { b.onclick = () => { dialog.addEventListener('close', () => setTimeout(() => use(areas[b.dataset.i])), { once: true }); dialog.close(); }; });
+}
+const GROUPS = ['#e4572e', '#2e86ab', '#8f5bd1', '#e0a100', '#1f9d6b', '#d6458b', '#3f5fd0', '#7a8b1f'];
+
 const adminPages = {
+  // Da borda da congregação para vários territórios de uma vez.
+  sugerir(_, current) {
+    view.innerHTML = `${header('Sugerir territórios')}
+      <div class="card" id="pick"><p>Use o arquivo do Google My Maps com a borda da congregação. O app acha as quadras pelas ruas e divide em territórios. Nada é criado antes de você confirmar.</p>
+        <label class="btn main" id="file"><input type="file"><span>Escolher arquivo</span></label>
+        <p class="muted small">No Google My Maps: menu do mapa, "Exportar para KML/KMZ".</p></div>
+      <p class="note" id="busy" role="status" hidden></p>
+      <div class="stack" id="result" hidden><div class="card"><label class="f">Quadras em cada território, mais ou menos<select id="size">${[5, 8, 10, 15, 20, 30].map((n) => `<option ${n === 10 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <p id="sum"></p></div><div class="map" id="map"></div><p class="small muted">Cada cor é um território. Toque em um para tirar ou pôr de volta. Só entram quadras cercadas por ruas; a zona rural e as beiradas da cidade você cadastra depois.</p>
+        <button class="btn main" id="make"></button></div>`;
+    const busy = (text) => { $('#busy').hidden = !text; $('#busy').textContent = text || ''; };
+    const pause = () => new Promise((done) => { setTimeout(done, 30); });
+    let towns = [], groups = [], places = [], map, layer;
+    const off = new Set();
+    const draw = () => {
+      layer.clearLayers();
+      groups.forEach((g, i) => g.forEach((b) => L.polygon(b.shape, { color: off.has(i) ? '#8a9da1' : GROUPS[i % GROUPS.length], weight: 2, fillOpacity: off.has(i) ? 0.05 : 0.5, interactive: false }).addTo(layer)));
+      const on = groups.length - off.size, blocks = groups.reduce((n, g, i) => n + (off.has(i) ? 0 : g.length), 0);
+      $('#sum').innerHTML = `<b>${plural(on, 'território', 'territórios')}</b>, com ${plural(blocks, 'quadra', 'quadras')} no total.`;
+      $('#make').textContent = `Criar ${plural(on, 'território', 'territórios')}`; $('#make').disabled = !on;
+    };
+    const regroup = () => { off.clear(); groups = towns.flatMap((list) => group(list, +$('#size').value)); draw(); };
+    const start = async (area) => {
+      $('#pick').hidden = $('#result').hidden = true;
+      try {
+        busy('Buscando as ruas dentro da borda. Pode levar até um minuto…');
+        const streets = await fetchStreets(area.points); places = streets.places; towns = [];
+        const found = findTowns(area.points, streets);
+        for (const [i, town] of found.entries()) {
+          if (!current()) return;
+          busy(`Achando as quadras: parte ${i + 1} de ${found.length}…`); await pause();
+          const list = suggest(area.points, streets, { frame: town.frame });
+          if (list.length) towns.push(list);
+        }
+        if (!current()) return;
+        if (!towns.length) throw new Error('Não achei quadras formadas por ruas dentro desta borda. Cadastre os territórios um a um, pelo satélite.');
+        busy(''); $('#result').hidden = false;
+        map = await buildMap('page', $('#map'), { kind: 'map', view: { center: area.points[0], zoom: 14 }, blocks: towns[0] });
+        L.polygon(area.points, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(map);
+        layer = L.layerGroup().addTo(map);
+        map.on('click', (e) => { const i = groups.findIndex((g) => g.some((b) => contains(b.shape, [e.latlng.lat, e.latlng.lng]))); if (i < 0) return; if (!off.delete(i)) off.add(i); draw(); });
+        regroup();
+      } catch (e) { if (!current()) return; busy(''); $('#pick').hidden = false; toast(e.message); }
+    };
+    $('#size').onchange = regroup;
+    $('#file input').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      if (demo) { toast('O arquivo do My Maps só funciona no app publicado.'); return; }
+      try { pickArea(await readBorders(file), 'Qual área é a da congregação?', start); } catch (err) { toast(err.message); }
+    };
+    $('#make').onclick = () => {
+      const list = groups.filter((_, i) => !off.has(i));
+      confirmBox({ title: `Criar ${plural(list.length, 'território', 'territórios')}?`, text: 'Eles entram junto com os que você já tem. Dá para mudar cada um depois, e desfazer logo em seguida.', action: 'Criar', run: async () => {
+        const made = []; let failed = '';
+        dialog.close(); $('#result').hidden = true; unsaved = true;
+        const first = +nextNumber();
+        try {
+          for (const g of list) {
+            busy(`Criando ${made.length + 1} de ${list.length}. Não feche o app…`);
+            const { id } = await api('save', { number: String(first + made.length), name: placeName(places, g), notes: '', kind: 'map', view: { center: g[0].inside, zoom: 17 }, blocks: g.map((b, i) => ({ label: String(i + 1), shape: b.shape })) });
+            made.push(id);
+          }
+        } catch (e) { failed = e.message; }
+        unsaved = false;
+        if (!current()) return;
+        dropMap('page'); wholeBorder = null;
+        busy(failed ? `Parou depois de ${made.length} de ${list.length}: ${failed}` : `Pronto: ${plural(made.length, 'território criado', 'territórios criados')}.`);
+        $('#result').innerHTML = `<a class="btn main" href="#">Ver os territórios</a>${made.length ? '<button class="btn bad" id="undo">Desfazer: apagar os que acabei de criar</button>' : ''}`; $('#result').hidden = false;
+        if (made.length) $('#undo').onclick = async (e) => {
+          e.target.disabled = true;
+          try { while (made.length) { busy(`Apagando, faltam ${made.length}…`); await api('remove', { id: made.at(-1) }); made.pop(); } go(''); toast('Desfeito.'); } catch (err) { busy(err.message); e.target.disabled = false; }
+        };
+      } });
+    };
+    if (wholeBorder) { const area = wholeBorder; wholeBorder = null; start(area); }
+  },
+
   async editar(id, current) {
     const t = id ? await api('territory', { id }) : { number: nextNumber(), name: '', notes: '', kind: null, blocks: [] };
     if (!current()) return;
-    let image = null, map, layer, drawing = null, placing = false;
+    let image = null, map, layer, drawing = null, placing = false, bordering = false, hints = null;
     view.innerHTML = `${header(id ? `Editar ${t.number}` : 'Cadastrar território', id ? `territorio-${id}` : '')}
       <form id="ed"><div class="card"><h2>1. Identificação</h2>
         <label class="f">Número<input name="number" required maxlength="20" value="${h(t.number)}"></label>
         <label class="f">Nome ou bairro<input name="name" maxlength="100" value="${h(t.name)}"></label>
         <label class="f">Observações <small>Se quiser, por exemplo pontos de referência.</small><textarea name="notes" maxlength="2000">${h(t.notes)}</textarea></label></div>
-      <div class="card"><h2>2. Mapa</h2><div class="row fill"><label class="btn" id="photo"><input type="file" accept="image/*"><span>Usar foto do cartão</span></label><button type="button" class="btn" id="sat">Usar mapa de satélite</button></div>
-        <p class="muted small">A foto pode ser do cartão de papel ou um print de qualquer mapa.</p></div>
+      <div class="card"><h2>2. Mapa</h2><label class="btn" id="kml"><input type="file"><span>Usar arquivo do Google My Maps</span></label><div class="row fill"><label class="btn" id="photo"><input type="file" accept="image/*"><span>Usar foto do cartão</span></label><button type="button" class="btn" id="sat">Usar mapa de satélite</button></div>
+        <p class="muted small">Com o arquivo ou o satélite, o app sugere as quadras pelas ruas. Com foto ou print, elas são desenhadas à mão.</p></div>
       <div class="card" id="step3"><h2>3. Quadras</h2>
         <div class="row" id="search"><input type="search" id="place" placeholder="Cidade, bairro ou rua" aria-label="Procurar lugar" style="flex:1 1 180px"><button type="button" class="btn" id="find">Procurar</button><button type="button" class="btn" id="here">Onde estou</button></div>
         <p id="tip" class="note"></p><div class="map" id="map"></div><div class="row fill" id="tools"></div>
@@ -424,8 +514,22 @@ const adminPages = {
     form.addEventListener('input', () => { unsaved = true; });
 
     const nextLabel = () => String(1 + Math.max(0, ...t.blocks.map((b) => parseInt(b.label, 10) || 0)));
+    // Sugestões: as desligadas ficam guardadas por um ponto, que continua valendo quando as quadras são refeitas.
+    const isOff = (b) => hints.off.some((q) => contains(b.shape, q));
+    const chosen = () => hints.list.filter((b) => !isOff(b));
     const paint = () => {
       layer.clearLayers();
+      if (!bordering) drawBorder(layer, t);
+      if (hints) {
+        let n = 0;
+        hints.list.forEach((b) => {
+          const off = isOff(b), first = hints.first && contains(b.shape, hints.first);
+          L.polygon(b.shape, { color: off ? '#8a9da1' : first ? '#d98a1c' : '#23a094', weight: 3, dashArray: off ? '6 6' : null, fillOpacity: off ? 0 : 0.35, interactive: false }).addTo(layer);
+          if (!off) { n += 1; L.marker(b.inside, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'tag', iconSize: [30, 30], html: `<span>${n}</span>` }) }).addTo(layer); }
+        });
+        hints.cut?.forEach((q) => L.circleMarker(q, { radius: 8, color: '#c62f2f', interactive: false }).addTo(layer));
+        return;
+      }
       t.blocks.forEach((b) => drawBlock(layer, { ...b, strokes: [] }));
       if (drawing) {
         L.polygon(drawing, { color: '#c62f2f', weight: 4, fillOpacity: 0.2, interactive: false }).addTo(layer);
@@ -433,17 +537,69 @@ const adminPages = {
       }
       map.getContainer().style.cursor = drawing || placing ? 'crosshair' : '';
     };
+    const tool = (key, name, style = '', off = false) => `<button type="button" class="btn ${style}" data-t="${key}" ${off ? 'disabled' : ''}>${name}</button>`;
     const controls = () => {
-      const n = drawing?.length;
-      $('#tip').textContent = !drawing ? (placing ? 'Toque no mapa, no lugar da quadra.'
-        : t.blocks.length ? `${plural(t.blocks.length, 'quadra pronta', 'quadras prontas')}. Desenhe a próxima ou salve o território.`
-          : 'Quadra é cada quarteirão do mapa. Aproxime o mapa e toque em "Desenhar quadra".')
-        : n === 0 ? 'Toque no mapa, no primeiro canto do quarteirão.'
-          : n < 3 ? `Canto ${n} marcado. Agora toque no próximo canto.`
-            : `${n} cantos marcados. Falta algum? Toque nele. Se já deu a volta, toque em "Quadra pronta".`;
-      tools.innerHTML = drawing ? `<button type="button" class="btn main" data-t="close" ${n < 3 ? 'disabled' : ''}>Quadra pronta</button><button type="button" class="btn" data-t="undo" ${n ? '' : 'disabled'}>Apagar último canto</button><button type="button" class="btn plain" data-t="cancel">Desistir desta quadra</button>`
-        : placing ? '<button type="button" class="btn" data-t="cancel">Desistir</button>'
-          : `<button type="button" class="btn dark" data-t="area">${t.blocks.length ? 'Desenhar outra quadra' : 'Desenhar quadra'}</button><button type="button" class="btn" data-t="point">Marcar só um ponto</button>`;
+      const n = drawing?.length, geo = t.kind === 'map', border = t.view?.border;
+      const show = (tip, buttons) => { $('#tip').textContent = tip; tools.innerHTML = buttons; };
+      $('#rows').style.display = hints ? 'none' : '';
+      if (hints) {
+        const on = chosen().length;
+        if (hints.busy) show('Procurando as ruas dentro da borda. Pode levar alguns segundos…', tool('drop', 'Cancelar'));
+        else if (hints.pick === 'join') show(hints.first ? 'Agora toque na quadra vizinha.' : 'Toque na primeira quadra que vai juntar.', tool('unpick', 'Voltar'));
+        else if (hints.pick === 'cut') show(hints.cut.length ? 'Agora toque do outro lado da quadra.' : 'Vamos passar um risco: toque de um lado da quadra.', tool('unpick', 'Voltar'));
+        else show(`${plural(on, 'quadra sugerida', 'quadras sugeridas')}. Toque em uma para tirar ou pôr de volta.`, `${tool('accept', `Usar ${plural(on, 'quadra', 'quadras')}`, 'main', !on)}${tool('join', 'Juntar duas')}${tool('cut', 'Dividir uma')}${tool('drop', 'Desistir', 'plain')}`);
+      } else if (bordering) {
+        show(n === 0 ? 'Toque no mapa, em um canto da borda do território.' : n < 3 ? `Canto ${n} marcado. Siga pela borda e toque no próximo.` : `${n} cantos marcados. Siga pela borda. Quando der a volta, toque em "Borda pronta".`,
+          `${tool('close', 'Borda pronta', 'main', n < 3)}${tool('undo', 'Apagar último canto', '', !n)}${tool('cancel', 'Desistir', 'plain')}`);
+      } else if (drawing) {
+        show(n === 0 ? 'Toque no mapa, no primeiro canto do quarteirão.' : n < 3 ? `Canto ${n} marcado. Agora toque no próximo canto.` : `${n} cantos marcados. Falta algum? Toque nele. Se já deu a volta, toque em "Quadra pronta".`,
+          `${tool('close', 'Quadra pronta', 'main', n < 3)}${tool('undo', 'Apagar último canto', '', !n)}${tool('cancel', 'Desistir desta quadra', 'plain')}`);
+      } else if (placing) show('Toque no mapa, no lugar da quadra.', tool('cancel', 'Desistir'));
+      else {
+        const many = t.blocks.length;
+        show(many ? `${plural(many, 'quadra pronta', 'quadras prontas')}. Confira e salve o território.`
+          : geo ? 'Aproxime o mapa e marque a borda do território. O app sugere as quadras pelas ruas.' : 'Quadra é cada quarteirão do mapa. Aproxime o mapa e toque em "Desenhar quadra".',
+        `${geo ? (border ? tool('hint', 'Sugerir quadras', many ? '' : 'dark') + tool('border', 'Refazer a borda') : tool('border', 'Marcar a borda', many ? '' : 'dark')) : ''}${tool('area', many ? 'Desenhar outra quadra' : 'Desenhar quadra', geo ? '' : 'dark')}${tool('point', 'Marcar só um ponto')}`);
+      }
+    };
+    const idle = () => { drawing = null; placing = false; bordering = false; hints = null; };
+    const remake = () => { hints.list = suggest(t.view.border, hints.streets, hints); };
+    const propose = async () => {
+      idle(); const mine = hints = { busy: true, list: [], off: [], cuts: [], joins: [] };
+      map.fitBounds(L.latLngBounds(t.view.border).pad(0.08), { animate: false }); update();
+      try {
+        const streets = await fetchStreets(t.view.border);
+        if (hints !== mine) return;
+        hints.streets = streets; remake(); hints.busy = false;
+        if (hints.list.length < 2) toast(streets.length ? 'As ruas desta região não formam quadras. Use "Dividir uma" para separar.' : 'Este lugar ainda não tem ruas no mapa. Use "Dividir uma" para separar.');
+      } catch (e) { if (hints !== mine) return; idle(); toast(e.message); }
+      update();
+    };
+    const accept = () => { const list = chosen(); idle(); t.blocks = list.map((b, i) => ({ label: String(i + 1), shape: b.shape, status: 0 })); unsaved = true; rows(); update(); };
+    // As sugestões entram no lugar das quadras que já existem.
+    const startHints = () => (t.blocks.length
+      ? confirmBox({ title: 'Trocar as quadras?', text: 'As quadras atuais dão lugar às sugeridas. As marcações delas são apagadas quando você salvar.', action: 'Sugerir', run: async () => { propose(); } })
+      : propose());
+    const tapHint = (e) => {
+      if (hints.busy) return;
+      const at = [e.latlng.lat, e.latlng.lng], b = hints.list.find((x) => contains(x.shape, at));
+      if (hints.pick === 'cut') {
+        hints.cut.push(at);
+        if (hints.cut.length === 2) {
+          const before = hints.list.length; hints.cuts.push(hints.cut); remake();
+          if (hints.list.length <= before) { hints.cuts.pop(); remake(); toast('O risco não atravessou a quadra. Toque um pouco para fora dela, dos dois lados.'); }
+          hints.pick = hints.cut = null;
+        }
+      } else if (!b) return;
+      else if (hints.pick === 'join') {
+        if (!hints.first) hints.first = b.inside;
+        else if (!contains(b.shape, hints.first)) {
+          hints.joins.push([hints.first, b.inside]);
+          try { remake(); } catch (err) { hints.joins.pop(); toast(err.message); }
+          hints.pick = hints.first = null;
+        }
+      } else if (isOff(b)) hints.off = hints.off.filter((q) => !contains(b.shape, q));
+      else hints.off.push(b.inside);
     };
     const rows = () => {
       $('#rows').innerHTML = t.blocks.map((b, i) => `<div class="edit-quad"><input data-i="${i}" aria-label="Número da quadra" maxlength="20" value="${h(b.label)}"><button type="button" class="btn bad" data-x="${i}">Apagar</button></div>`).join('');
@@ -451,20 +607,26 @@ const adminPages = {
     const add = (shape) => { t.blocks.push({ label: nextLabel(), shape: shape.map((p) => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), status: 0 }); drawing = null; placing = false; unsaved = true; rows(); };
     const update = () => { paint(); controls(); };
 
+    const close = () => {
+      if (!bordering) { add(drawing); return; }
+      t.view = { ...t.view, border: drawing.map((q) => [+q.lat.toFixed(6), +q.lng.toFixed(6)]) }; unsaved = true; idle(); startHints();
+    };
+
     const showMap = async () => {
       step3.style.display = t.kind ? '' : 'none';
-      $('#photo').classList.toggle('dark', t.kind === 'image'); $('#sat').classList.toggle('dark', t.kind === 'map');
+      $('#photo').classList.toggle('dark', t.kind === 'image'); $('#sat').classList.toggle('dark', t.kind === 'map' && !t.fromFile); $('#kml').classList.toggle('dark', !!t.fromFile);
       $('#photo span').textContent = t.kind === 'image' ? 'Trocar a foto' : 'Usar foto do cartão';
       if (!t.kind) return;
       $('#search').style.display = t.kind === 'map' ? '' : 'none';
       map = await buildMap('page', $('#map'), t, image?.data);
       if (!map) return;
-      layer = L.layerGroup().addTo(map); drawing = null; placing = false;
+      layer = L.layerGroup().addTo(map); idle();
       map.on('click', (e) => {
-        if (placing) add([e.latlng]);
+        if (hints) tapHint(e);
+        else if (placing) add([e.latlng]);
         else if (drawing) {
           // Tocar de novo no primeiro canto também fecha a quadra.
-          if (drawing.length > 2 && map.latLngToContainerPoint(drawing[0]).distanceTo(e.containerPoint) < 22) add(drawing);
+          if (drawing.length > 2 && map.latLngToContainerPoint(drawing[0]).distanceTo(e.containerPoint) < 22) close();
           else if (drawing.length < 200) drawing.push(e.latlng);
         } else return;
         update();
@@ -481,7 +643,26 @@ const adminPages = {
       if (!file) return;
       try {
         const next = await shrink(file);
-        change(async () => { image = next; Object.assign(t, { kind: 'image', imageId: null, imgW: next.w, imgH: next.h, blocks: [] }); unsaved = true; await showMap(); });
+        change(async () => { image = next; Object.assign(t, { kind: 'image', fromFile: false, view: null, imageId: null, imgW: next.w, imgH: next.h, blocks: [] }); unsaved = true; await showMap(); });
+      } catch (err) { toast(err.message); }
+    };
+    $('#kml input').onchange = async (e) => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      if (demo) { toast('O arquivo do My Maps só funciona no app publicado. Aqui, use uma foto.'); return; }
+      try {
+        const areas = await readBorders(file);
+        const use = (area) => (areaKm2(area.points) > 3 ? confirmBox({
+          title: 'Esta borda é bem grande', text: 'Parece ser a congregação inteira. O app pode dividir em vários territórios de uma vez, já com as quadras.', action: 'Dividir em territórios',
+          run: async () => { wholeBorder = area; unsaved = false; go('sugerir'); },
+        }) : one(area));
+        const one = (area) => change(async () => {
+          image = null; unsaved = true;
+          Object.assign(t, { kind: 'map', fromFile: true, imageId: null, view: { center: area.points[0], zoom: 16, border: area.points }, blocks: [] });
+          if (area.name && !form.name.value) form.name.value = area.name.slice(0, 100);
+          await showMap(); step3.scrollIntoView({ block: 'start' }); propose();
+        });
+        pickArea(areas, 'Qual é este território?', use);
       } catch (err) { toast(err.message); }
     };
     $('#sat').onclick = () => {
@@ -492,10 +673,15 @@ const adminPages = {
       const kind = e.target.dataset.t;
       if (!kind) return;
       if (kind === 'area') drawing = [];
+      if (kind === 'border') { drawing = []; bordering = true; }
       if (kind === 'point') placing = true;
       if (kind === 'undo') drawing.pop();
-      if (kind === 'cancel') { drawing = null; placing = false; }
-      if (kind === 'close') add(drawing);
+      if (kind === 'cancel' || kind === 'drop') idle();
+      if (kind === 'close') close();
+      if (kind === 'hint') startHints();
+      if (kind === 'accept') accept();
+      if (kind === 'join' || kind === 'cut') Object.assign(hints, { pick: kind, first: null, cut: kind === 'cut' ? [] : null });
+      if (kind === 'unpick') Object.assign(hints, { pick: null, first: null, cut: null });
       update();
     };
     $('#rows').oninput = (e) => { t.blocks[e.target.dataset.i].label = e.target.value; paint(); };
@@ -523,11 +709,13 @@ const adminPages = {
     onSubmit(form, async (d) => {
       if (!t.kind) throw new Error('Escolha o mapa: foto do cartão ou satélite.');
       // Quadra ainda aberta: com três cantos ou mais ela entra; com menos, não há o que guardar.
-      if (drawing?.length > 2) add(drawing);
-      drawing = null; placing = false; update();
+      if (hints?.busy) throw new Error('Espere as sugestões de quadras aparecerem.');
+      if (hints) accept();
+      if (drawing?.length > 2 && !bordering) add(drawing);
+      idle(); update();
       if (image && !t.imageId) { t.imageId = (await api('upload', { data: image.data })).id; images.set(t.imageId, image.data); }
       const c = t.kind === 'map' && map.getCenter();
-      const saved = await api('save', { id, number: d.number, name: d.name, notes: d.notes, kind: t.kind, imageId: t.imageId, imgW: t.imgW, imgH: t.imgH, view: c ? { center: [c.lat, c.lng], zoom: map.getZoom() } : null, blocks: t.blocks.map(({ id: block, label, shape }) => ({ id: block, label, shape })) });
+      const saved = await api('save', { id, number: d.number, name: d.name, notes: d.notes, kind: t.kind, imageId: t.imageId, imgW: t.imgW, imgH: t.imgH, view: c ? { center: [c.lat, c.lng], zoom: map.getZoom(), border: t.view?.border } : null, blocks: t.blocks.map(({ id: block, label, shape }) => ({ id: block, label, shape })) });
       unsaved = false; toast('Território salvo.'); go(`territorio-${saved.id}`);
     });
     await showMap();

@@ -18,8 +18,18 @@ async function device(options = {}) {
   // Sem internet no teste: mapas e busca de lugar são simulados.
   await page.route(/arcgisonline|tile\.openstreetmap/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#7d8b62" stroke="#a9b48d"/></svg>' }));
   await page.route(/nominatim/, (r) => r.fulfill({ json: [{ boundingbox: ['-3.95', '-3.93', '-38.40', '-38.37'] }], headers: { 'access-control-allow-origin': '*' } }));
+  await page.route(/overpass/, (r) => r.fulfill({ json: { elements: ruas }, headers: { 'access-control-allow-origin': '*' } }));
   return page;
 }
+// Cidade inventada: 7 ruas por 6, mais uma rua sem saída no meio da primeira quadra.
+const LAT = -5, LNG = -37, M = 1 / 110574, at = (x, y) => ({ lat: LAT - y * M, lon: LNG + x * M });
+const way = (nodes, pts, highway = 'residential') => ({ type: 'way', nodes, tags: { highway }, geometry: pts.map(([x, y]) => at(x, y)) });
+const ruas = [
+  ...Array.from({ length: 7 }, (_, i) => way(Array.from({ length: 6 }, (_, j) => i * 10 + j), Array.from({ length: 6 }, (_, j) => [i * 100, j * 80]))),
+  ...Array.from({ length: 6 }, (_, j) => way(Array.from({ length: 7 }, (_, i) => i * 10 + j), Array.from({ length: 7 }, (_, i) => [i * 100, j * 80]))),
+  way([900, 901], [[50, 0], [50, 45]]), { type: 'node', tags: { name: 'Vila Teste', place: 'village' }, ...at(300, 200) },
+];
+const kml = (...areas) => ({ name: 'mapa.kml', mimeType: 'text/xml', buffer: Buffer.from(`<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>${areas.map(([name, x1, y1, x2, y2]) => `<Placemark><name>${name}</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${[[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]].map(([x, y]) => `${at(x, y).lon},${at(x, y).lat},0`).join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`).join('')}</Document></kml>`) });
 const shot = async (page, name) => { if (SHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `${SHOTS}/${name}.png` }); } };
 const tapMap = async (page, sel, pts) => { const el = page.locator(sel); await el.scrollIntoViewIfNeeded(); const b = await el.boundingBox(); for (const [x, y] of pts) { await page.mouse.click(b.x + b.width * x, b.y + b.height * y); await page.waitForTimeout(320); } };
 const btn = (page, name) => page.getByRole('button', { name, exact: true });
@@ -122,6 +132,29 @@ await ana.getByRole('link', { name: 'Editar' }).click(); await btn(ana, 'Desenha
 assert.equal(await ana.locator('.edit-quad').count(), 2); await btn(ana, 'Salvar território').click(); await ana.getByText('0 de 2 quadras feitas').first().waitFor();
 await ana.goto(`${URL_}#`); await ana.getByText('Bairro Novo').waitFor(); await shot(ana, '7-lista');
 
+// Arquivo com a borda de um território: 3 por 2 quadras, apesar da rua sem saída
+await ana.goto(`${URL_}#editar`); await ana.setInputFiles('#kml input', kml(['Bairro do Arquivo', 0, 0, 300, 160]));
+await ana.getByText('6 quadras sugeridas').waitFor(); assert.equal(await ana.inputValue('[name=name]'), 'Bairro do Arquivo'); await shot(ana, '11-sugestoes');
+const tapAt = async (...pts) => { const el = ana.locator('#map'), b = await el.boundingBox(); for (const [x, y] of pts) { await ana.mouse.click(b.x + x, b.y + y); await ana.waitForTimeout(320); } };
+const tags = async () => { const b = await ana.locator('#map').boundingBox(); return ana.locator('#map .tag').evaluateAll((els, o) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2 - o.x, r.y + r.height / 2 - o.y]; }), b); };
+await ana.locator('#map').scrollIntoViewIfNeeded();
+let q = await tags(); await tapAt(q[5]); await ana.getByText('5 quadras sugeridas').waitFor(); await tapAt(q[5]); await ana.getByText('6 quadras sugeridas').waitFor();
+await btn(ana, 'Juntar duas').click(); await tapAt(q[0], q[1]); await ana.getByText('5 quadras sugeridas').waitFor();
+q = await tags(); const right = q[1]; await btn(ana, 'Dividir uma').click(); await tapAt([right[0], right[1] - 55], [right[0], right[1] + 55]); await ana.getByText('6 quadras sugeridas').waitFor(); await shot(ana, '12-ajustes');
+await btn(ana, 'Usar 6 quadras').click(); await btn(ana, 'Salvar território').click(); await ana.getByText('0 de 6 quadras feitas').first().waitFor(); await shot(ana, '13-do-arquivo');
+// Borda marcada com o dedo
+await ana.getByRole('link', { name: 'Editar' }).click(); await btn(ana, 'Refazer a borda').click(); await tapMap(ana, '#map', [[0.1, 0.2], [0.9, 0.2], [0.9, 0.8], [0.1, 0.8]]); await btn(ana, 'Borda pronta').click(); await btn(ana, 'Sugerir').click();
+await ana.getByText(/quadras? sugeridas?/).waitFor(); await btn(ana, 'Desistir').click();
+
+// Arquivo da congregação inteira: vira vários territórios, e dá para desfazer
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#editar`); await ana.setInputFiles('#kml input', kml(['Vizinha', 9000, 0, 9100, 100], ['Congregação', -2000, -2000, 3000, 3000]));
+await btn(ana, 'Congregação').click(); await btn(ana, 'Dividir em territórios').click();
+await ana.getByText('3 territórios, com 30 quadras no total.').waitFor(); await shot(ana, '14-territorios');
+await ana.selectOption('#size', '15'); await ana.getByText('2 territórios, com 30 quadras no total.').waitFor();
+await btn(ana, 'Criar 2 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 2 territórios criados.').waitFor();
+let list = (await call(ana, 'state', {})).territories.filter((x) => x.name === 'Vila Teste'); assert.deepEqual(list.map((x) => x.total), [15, 15]);
+await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.getByText('Desfeito.').waitFor(); assert.equal((await call(ana, 'state', {})).territories.length, 3);
+
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();
 const bia = await device({ colorScheme: 'dark' }); await start(bia, 'Outra Congregação', 'Bia Souza'); await btn(bia, 'Criar').click();
@@ -130,13 +163,13 @@ const other = await call(ana, 'territory', { id: tid });
 for (const [a, b] of [['territory', { id: tid }], ['image', { id: other.imageId }], ['mark', { id: other.blocks[0].id, status: 2, date: '2026-01-01' }], ['remove', { id: tid }], ['save', { id: tid, number: '1', kind: 'map', blocks: [] }], ['save', { number: '9', kind: 'image', imageId: other.imageId, imgW: 9, imgH: 9, blocks: [] }]]) assert.equal((await call(bia, a, b)).status, 400, a);
 await bia.goto(`${URL_}#ajustes`);
 await bia.setInputFiles('#import input', { name: 'c.json', mimeType: 'application/json', buffer: readFileSync(file) }); await btn(bia, 'Trazer').click();
-await bia.getByText('2 de 2 trazidos.').waitFor(); await bia.goto(`${URL_}#`); await bia.getByText('Bairro Novo').waitFor();
+await bia.getByText('3 de 3 trazidos.').waitFor(); await bia.goto(`${URL_}#`); await bia.getByText('Bairro Novo').waitFor();
 await bia.getByText('Centro <b>x</b>').click(); await bia.getByText('João Lima').waitFor(); await bia.locator('.leaflet-image-layer').waitFor(); await shot(bia, '9-copia');
 
 // Apagar tudo só apaga a própria congregação
 await bia.goto(`${URL_}#ajustes`); await btn(bia, 'Apagar a congregação').click(); await bia.fill('[name=confirm]', 'Outra Congregação'); await btn(bia, 'Apagar tudo').click();
 await bia.getByText('Começar uma congregação').waitFor();
-assert.equal((await call(ana, 'state', {})).territories.length, 2);
+assert.equal((await call(ana, 'state', {})).territories.length, 3);
 await btn(ana, 'Baixar cópia').waitFor(); await ana.goto(`${URL_}#menu`); await btn(ana, 'Sair').click(); await btn(ana, 'Entrar').waitFor();
 // Cópia de uma congregação só: depois de criada, ninguém cria outra, e a entrada não pede código
 const ONE = 'http://localhost:8798/';
