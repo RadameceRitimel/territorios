@@ -260,6 +260,26 @@ export function group(blocks, target) {
   return split(blocks.map((b) => { b.m = p.to(b.inside); return b; }), Math.max(1, Math.round(blocks.length / target))).map((g) => g.sort((a, b) => order.get(a) - order.get(b)));
 }
 
+// Ordem da numeração: começa no centro da cidade maior e vai para o vizinho mais próximo; povoados e sítios ficam por último.
+export function inOrder(towns, places) {
+  const spots = towns.map((groups) => groups.map((blocks) => ({ blocks, at: [0, 1].map((i) => blocks.reduce((sum, b) => sum + b.inside[i] / blocks.length, 0)) })));
+  const all = spots.flat();
+  if (!all.length) return [];
+  const p = plane([...all.map((g) => g.at), ...places.map((q) => q.at)]), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  all.forEach((g) => { g.m = p.to(g.at); });
+  const middle = [0, 1].map((i) => spots[0].map((g) => g.m[i]).sort((a, b) => a - b)[spots[0].length >> 1]);
+  const downtown = places.filter((q) => /^centro\b/i.test(q.name)).map((q) => p.to(q.at)).sort((a, b) => dist(a, middle) - dist(b, middle))[0];
+  const start = downtown && dist(downtown, middle) < 4000 ? downtown : middle, out = [];
+  let last = start;
+  for (const rest of [[...spots[0]], spots.slice(1).flat()]) {
+    while (rest.length) {
+      const cost = (g) => dist(g.m, last) + dist(g.m, start), next = rest.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+      rest.splice(rest.indexOf(next), 1); out.push(next.blocks); last = next.m;
+    }
+  }
+  return out;
+}
+
 function placeName(places, blocks) {
   const at = blocks.reduce((sum, b) => [sum[0] + b.inside[0] / blocks.length, sum[1] + b.inside[1] / blocks.length], [0, 0]);
   const near = places.map((q) => ({ name: q.name, d: Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) * 111320 })).sort((a, b) => a.d - b.d)[0];

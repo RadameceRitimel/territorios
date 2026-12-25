@@ -18,6 +18,7 @@ const TABLES = [
   `CREATE INDEX IF NOT EXISTS assignments_space ON assignments(space_id)`,
   `CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS images_space ON images(space_id)`,
+  `CREATE TABLE IF NOT EXISTS borders (space_id TEXT PRIMARY KEY, points TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
 ];
 
@@ -179,7 +180,8 @@ const open = {
 const member = {
   async map({ db, me }) {
     const rows = await db.prepare(`SELECT b.territory_id AS id, b.shape FROM blocks b JOIN territories t ON t.id = b.territory_id WHERE t.space_id = ? AND t.kind = 'map' ORDER BY b.pos`).bind(me.space_id).all();
-    return { blocks: rows.results.map((b) => [b.id, JSON.parse(b.shape)]) };
+    const border = await db.prepare('SELECT points FROM borders WHERE space_id = ?').bind(me.space_id).first();
+    return { border: JSON.parse(border?.points || 'null'), blocks: rows.results.map((b) => [b.id, JSON.parse(b.shape)]) };
   },
   async territory({ db, me, body }) {
     const t = await territoryOf(db, me, body.id);
@@ -362,6 +364,13 @@ const admin = {
     await db.batch([db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id), db.prepare('DELETE FROM users WHERE id = ?').bind(row.id)]);
     return {};
   },
+  // Limite da congregação inteira. Sem pontos, apaga.
+  async border({ db, me, body }) {
+    await (body.points
+      ? db.prepare('INSERT INTO borders (space_id, points) VALUES (?1, ?2) ON CONFLICT(space_id) DO UPDATE SET points = ?2').bind(me.space_id, JSON.stringify(points(body.points, 3000)))
+      : db.prepare('DELETE FROM borders WHERE space_id = ?').bind(me.space_id)).run();
+    return {};
+  },
   async rename({ db, me, body }) {
     await db.prepare('UPDATE spaces SET name = ? WHERE id = ?').bind(text(body.name, 80, 'Nome da congregação'), me.space_id).run();
     return {};
@@ -370,7 +379,7 @@ const admin = {
     if (body.confirm !== me.space_name) bad('O nome digitado não confere.');
     await db.batch([
       db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE space_id = ?)').bind(me.space_id),
-      ...['blocks', 'assignments', 'images', 'territories', 'users'].map((table) => db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(me.space_id)),
+      ...['blocks', 'assignments', 'images', 'territories', 'users', 'borders'].map((table) => db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(me.space_id)),
       db.prepare('DELETE FROM spaces WHERE id = ?').bind(me.space_id),
     ]);
     return {};

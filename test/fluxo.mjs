@@ -153,13 +153,15 @@ await ana.getByText('3 territórios, com 30 quadras no total.').waitFor(); await
 await ana.selectOption('#size', '15'); await ana.getByText('2 territórios, com 30 quadras no total.').waitFor();
 await btn(ana, 'Criar 2 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 2 territórios criados.').waitFor();
 let list = (await call(ana, 'state', {})).territories.filter((x) => x.name.startsWith('Vila Teste')); assert.deepEqual(list.map((x) => x.name), ['Vila Teste', 'Vila Teste, parte 2']); assert.deepEqual(list.map((x) => x.total), [15, 15]);
+assert.equal((await call(ana, 'map', {})).border.length, 4);
 // O mapa da tela inicial mostra todos juntos, e tocar em um abre
 await ana.goto(`${URL_}#`); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '15-mapa-geral');
 await ana.locator('#whole').getByTitle(`Território ${list[1].number}`).click(); await ana.getByRole('heading', { name: `${list[1].number} · ${list[1].name}` }).waitFor(); assert.match(ana.url(), new RegExp(list[1].id));
 for (const x of list) await call(ana, 'remove', { id: x.id });
+assert.equal((await call(ana, 'border', { points: null })).status, 200);
 await ana.goto(`${URL_}#sugerir`); await ana.setInputFiles('#file input', kml(['Congregação', -2000, -2000, 3000, 3000]));
 await btn(ana, 'Criar 3 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 3 territórios criados.').waitFor();
-await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.getByText('Desfeito.').waitFor(); assert.equal((await call(ana, 'state', {})).territories.length, 3);
+await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.getByText('Desfeito.').waitFor(); assert.equal((await call(ana, 'map', {})).border, null); assert.equal((await call(ana, 'state', {})).territories.length, 3);
 
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();
