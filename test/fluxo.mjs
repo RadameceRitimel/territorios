@@ -82,20 +82,21 @@ await ana.fill('[name=note]', 'Falta a rua de baixo');
 await shot(ana, '4-em-parte');
 await btn(ana, 'Salvar').click();
 await ana.getByText('Falta a rua de baixo').waitFor();
-await ana.locator('.quad').nth(1).click(); await ana.getByLabel('Feita', { exact: true }).check(); await btn(ana, 'Salvar').click();
-await ana.getByText('1 de 2 quadras feitas, 1 em parte.').first().waitFor();
-await ana.locator('.quad').first().click();
+await ana.locator('.quad').nth(1).click(); await btn(ana, 'Salvar').click();
+await ana.getByText('1 de 2 quadras feitas, 1 em parte · faltam 1.').first().waitFor(); await ana.getByText('50%').waitFor();
+await ana.locator('.quad').first().click(); await btn(ana, 'Corrigir').click();
 assert.equal(await ana.inputValue('[name=note]'), 'Falta a rua de baixo');
 assert.ok(await btn(ana, 'Desfazer').isEnabled());
 await ana.waitForTimeout(300); assert.ok(await ana.locator('#dmap path[stroke="#e02020"]').count());
 await btn(ana, 'Cancelar').click();
 await shot(ana, '5-territorio');
 
-// Tocar de novo na opção desmarca a quadra
-await ana.locator('.quad').nth(1).click(); await ana.getByLabel('Feita em parte').check(); assert.equal(await ana.locator('[name=status]:checked').count(), 1);
-await ana.getByLabel('Feita', { exact: true }).check(); await shot(ana, '5-desmarcar'); await ana.getByLabel('Feita', { exact: true }).uncheck(); assert.ok(await ana.locator('#when').isHidden()); await btn(ana, 'Salvar').click();
-await ana.getByText('0 de 2 quadras feitas, 1 em parte.').first().waitFor(); assert.equal(await ana.getByText('Falta fazer').count(), 0); await shot(ana, '5-sem-marca');
-await ana.locator('.quad').nth(1).click(); await ana.getByLabel('Feita', { exact: true }).check(); await btn(ana, 'Salvar').click(); await ana.getByText('1 de 2 quadras feitas, 1 em parte.').first().waitFor();
+// Cada vez é um registro: a quadra feita de novo conta duas vezes, e excluir o registro volta atrás
+await ana.locator('.quad').nth(1).click(); await ana.getByText('Histórico da quadra').waitFor(); await ana.fill('[name=person]', 'José Alves'); await btn(ana, 'Salvar').click();
+await ana.getByText('2 vezes · Feita em').waitFor(); await shot(ana, '5-duas-vezes');
+await ana.goto(`${URL_}#historico`); await ana.getByText('3 registros.').waitFor(); await ana.fill('#q', 'jose'); assert.equal(await ana.locator('.record').count(), 1); await shot(ana, '5-historico');
+await btn(ana, 'Corrigir').click(); await btn(ana, 'Excluir este registro').click(); await btn(ana, 'Excluir').click(); await ana.getByText('2 registros.').waitFor();
+await ana.goto(`${URL_}#`); await ana.getByText('1 de 2 quadras feitas, 1 em parte · faltam 1').waitFor(); await ana.locator('.terr').click(); await ana.locator('.quad').getByText('Feita em').waitFor();
 
 // Editar não apaga as marcações
 await ana.getByRole('link', { name: 'Editar' }).click(); await ana.fill('[name=notes]', 'Perto da praça'); await btn(ana, 'Salvar território').click();
@@ -118,17 +119,39 @@ await joao.getByText('Centro <b>x</b>').waitFor();
 assert.equal(await joao.getByRole('link', { name: 'Cadastrar' }).count(), 0);
 const call = (page, action, body) => page.evaluate(async ([a, b]) => { const r = await fetch(`/api/${a}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, ...(await r.json()) }; }, [action, body]);
 const tid = (await call(ana, 'state', {})).territories[0].id;
-for (const a of ['remove', 'clear', 'assign', 'people', 'delete-space']) assert.equal((await call(joao, a, { id: tid })).status, 403, a);
+for (const a of ['remove', 'assign', 'finish', 'people', 'names', 'outing', 'plan', 'remove-plan', 'delete-space']) assert.equal((await call(joao, a, { id: tid })).status, 403, a);
 
 // Entrega e devolução
 await ana.goto(`${URL_}#territorio-${tid}`);
 await btn(ana, 'Entregar para alguém').click(); await ana.fill('[name=person]', 'João Lima'); await btn(ana, 'Entregar').click();
 await ana.getByText('Entregue.').waitFor(); await ana.goto(`${URL_}#`); await ana.getByText('Com João Lima desde').waitFor();
-await ana.locator('.terr').click(); await btn(ana, 'Registrar devolução').click(); await ana.getByLabel('Limpar as marcações').check(); await btn(ana, 'Registrar').click();
-await ana.getByText('1 de 2', { exact: true }).waitFor(); await ana.getByText('0 de 2 quadras feitas.').first().waitFor();
+await ana.locator('.terr').click(); await btn(ana, 'Registrar devolução').click(); await btn(ana, 'Registrar').click();
+await ana.getByText('1 de 2', { exact: true }).waitFor();
+
+// Programação de campo: saída, dirigente, território designado e acompanhamento
+await ana.goto(`${URL_}#programacao`); await btn(ana, 'Criar').click(); await ana.fill('[name=time]', '09:00'); await ana.fill('[name=place]', 'Praça'); await ana.fill('[name=leader]', 'João Lima');
+await ana.getByText('O dirigente muda a cada semana?').click(); await btn(ana, 'Adicionar data').click(); await btn(ana, 'Adicionar data').click(); await ana.locator('[name=who]').first().fill('José Alves'); await ana.locator('[name=who]').nth(1).fill('João Lima'); await shot(ana, '6-saida'); await btn(ana, 'Salvar').click();
+await ana.getByRole('heading', { name: 'Sábado · 09:00' }).waitFor(); await ana.locator('.outing').getByText('José Alves').first().waitFor();
+await btn(ana, 'Designar território').click(); await ana.selectOption('[name=territory]', tid); await ana.locator('[name=block] option').nth(2).waitFor({ state: 'attached' }); await shot(ana, '6-designar'); await btn(ana, 'Designar').click(); await ana.getByText('Na lista desde').or(ana.getByText('quadra feita desde')).or(ana.getByText('quadras feitas desde')).first().waitFor();
+await btn(ana, 'Designar território').click(); await ana.selectOption('[name=territory]', tid); await btn(ana, 'Designar').click(); await ana.getByText('Este território já está na lista desta saída.').waitFor(); await btn(ana, 'Cancelar').click();
+await btn(ana, 'Designar território').click(); await ana.selectOption('[name=territory]', tid); await ana.locator('[name=block] option').nth(1).waitFor({ state: 'attached' }); await ana.selectOption('[name=block]', { index: 1 }); await btn(ana, 'Designar').click(); await ana.getByText('Ainda não foi feita').waitFor();
+await btn(ana, 'Descer').first().click(); await ana.locator('.plan').first().getByText('Quadra 1').waitFor();
+await btn(ana, 'Designar território').click(); await ana.selectOption('[name=lane]', 'zoom'); await ana.fill('[name=note]', 'Cartas na sala 2'); await btn(ana, 'Designar').click(); await ana.getByText('Cartas na sala 2').waitFor(); await shot(ana, '6-programacao');
+await joao.goto(`${URL_}#programacao`); await joao.getByText('Cartas na sala 2').waitFor(); assert.equal(await btn(joao, 'Tirar').count(), 0);
+await joao.locator('.plan a').first().click(); await joao.locator('.quad').first().click(); await joao.getByText('Quem fez: João Lima').waitFor(); assert.equal(await joao.locator('[name=person]').count() + await btn(joao, 'Corrigir').count(), 0); await btn(joao, 'Salvar').click(); await joao.getByText('2 de 2 quadras feitas · faltam 0.').waitFor(); await joao.locator('.quad').first().click(); assert.equal(await btn(joao, 'Corrigir').count(), 1); await btn(joao, 'Cancelar').click();
+const anaRecord = (await call(joao, 'territory', { id: tid })).blocks[1].records[0]; assert.equal((await call(joao, 'unmark', { id: anaRecord.id })).status, 400); assert.equal((await call(joao, 'mark', { id: anaRecord.id, status: 2, date: '2026-01-01' })).status, 400);
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#programacao`); await ana.getByText('✓ Concluído. Feita').waitFor(); await btn(ana, 'Tirar').first().click(); await ana.waitForFunction(() => document.querySelectorAll('.plan').length === 2);
+// Data especial que já passou some para quem não cuida da programação
+await call(ana, 'outing', { name: 'Feriado antigo', day: 8, on_date: '2026-01-01', time: '', turns: [] }); await joao.goto(`${URL_}#`); await joao.goto(`${URL_}#programacao`); await joao.getByText('Sábado · 09:00').waitFor(); assert.equal(await joao.getByText('Feriado antigo').count(), 0);
+await ana.reload(); await ana.getByText('Já passou').waitFor();
+await ana.goto(`${URL_}#menos`); await ana.getByText('Última vez em').waitFor();
+// Servo de territórios: cuida da programação e das entregas, mas não dos acessos
+await ana.goto(`${URL_}#pessoas`); await ana.getByRole('button', { name: /João Lima/ }).click(); await ana.selectOption('[name=role]', 'servo'); await btn(ana, 'Salvar').click(); await ana.getByText('servo de territórios').waitFor();
+assert.equal((await call(joao, 'names', {})).status, 200); assert.equal((await call(joao, 'people', {})).status, 403); assert.equal((await call(joao, 'remove', { id: tid })).status, 403);
+await joao.reload(); await btn(joao, 'Designar território').first().waitFor(); await call(ana, 'person', { id: (await call(ana, 'people', {})).people.find((x) => x.username === 'joao').id, name: 'João Lima' });
 
 // Território por satélite
-await ana.goto(`${URL_}#editar`); await ana.fill('[name=name]', 'Bairro Novo'); await btn(ana, 'Usar mapa de satélite').click();
+await ana.goto(`${URL_}#editar`); await ana.fill('[name=name]', 'Bairro Novo'); await btn(ana, 'Usar o mapa da cidade').click();
 await ana.fill('#place', 'Minha cidade'); await btn(ana, 'Procurar').click(); await ana.waitForTimeout(500);
 await btn(ana, 'Desenhar quadra').click(); await tapMap(ana, '#map', [[0.3, 0.3], [0.7, 0.35], [0.6, 0.7]]);
 // Salvar com a quadra ainda aberta guarda a quadra, sem travar
@@ -171,7 +194,7 @@ await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.get
 
 // Grupos: áreas no mapa, divisão das quadras sem perder marcações, e cada pessoa só com o seu
 const before = await call(ana, 'map', {}), file6 = (await call(ana, 'state', {})).territories.find((x) => x.name === 'Bairro do Arquivo'), all6 = await call(ana, 'territory', { id: file6.id });
-await call(ana, 'mark', { id: all6.blocks[0].id, status: 2, date: '2026-01-02', note: 'fica' });
+await call(ana, 'mark', { block: all6.blocks[0].id, status: 2, date: new Date().toISOString().slice(0, 10), note: 'fica' });
 await ana.goto(`${URL_}#grupos`); await btn(ana, 'Criar').click(); await ana.fill('dialog [name=name]', 'Norte'); await btn(ana, 'Criar grupo').click(); await ana.getByRole('heading', { name: 'Norte' }).waitFor();
 await btn(ana, 'Criar').click(); await ana.fill('dialog [name=name]', 'Sul'); await ana.getByLabel('Amarelo').check(); await btn(ana, 'Criar grupo').click(); await ana.getByRole('heading', { name: 'Sul' }).waitFor();
 await btn(ana, 'Marcar a área').first().click(); await tapMap(ana, '#map', [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8]]); await btn(ana, 'Área pronta').click(); await ana.getByText('Área salva.').waitFor();
@@ -182,20 +205,20 @@ await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await ana.getByLab
 const after = await call(ana, 'state', {}), part = (id) => after.territories.filter((x) => x.group_id === id);
 assert.equal((await call(ana, 'map', {})).blocks.length, before.blocks.length); assert.equal(after.territories.length, 4);
 assert.deepEqual(after.territories.map((x) => x.number).sort(), ['1', '2', '3', '4']);
-const n1 = await call(ana, 'territory', { id: part(norte.id)[0].id }), s1 = part(sul.id)[0]; assert.equal(n1.blocks.filter((x) => x.status === 2 && x.note === 'fica').length, 1); assert.equal(n1.blocks.length + s1.total, 6);
+const n1 = await call(ana, 'territory', { id: part(norte.id)[0].id }), s1 = part(sul.id)[0]; assert.equal(n1.blocks.filter((x) => x.records[0]?.note === 'fica').length, 1); assert.equal(n1.blocks.length + s1.total, 6);
 const who = (await call(ana, 'people', {})).people.find((x) => x.username === 'joao');
 assert.equal((await call(joao, 'state', {})).territories.length, 2);
 await ana.goto(`${URL_}#pessoas`); await ana.getByRole('button', { name: /João Lima/ }).click(); await ana.selectOption('dialog [name=group]', { label: 'Norte' }); await btn(ana, 'Salvar').click(); await ana.getByText('Grupo Norte').waitFor();
 assert.deepEqual((await call(joao, 'state', {})).territories.map((x) => x.group_id).sort(), [norte.id, null].concat(null).sort());
 assert.equal((await call(joao, 'territory', { id: s1.id })).status, 400); assert.equal((await call(joao, 'territory', { id: n1.id })).status, 200);
-const s1b = (await call(ana, 'territory', { id: s1.id })).blocks[0].id; assert.equal((await call(joao, 'mark', { id: s1b, status: 2, date: '2026-01-02' })).status, 400);
+const s1b = (await call(ana, 'territory', { id: s1.id })).blocks[0].id; assert.equal((await call(joao, 'mark', { block: s1b, status: 2, date: '2026-01-02' })).status, 400);
 assert.equal((await call(joao, 'divide', {})).status, 403); assert.equal(who.group_id, null);
 await joao.goto(`${URL_}#`); await joao.reload(); await joao.locator('#teams').getByRole('button', { name: /Norte/ }).waitFor(); await joao.locator('#whole .tag').first().waitFor(); await joao.waitForTimeout(500); await shot(joao, '17-pessoa-do-grupo');
 assert.equal(await joao.locator('#teams').getByRole('button', { name: /Sul/ }).count(), 0);
 // Preencher: a sobra dentro das áreas vira quadra, e o que já existia continua com as marcações
-await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText(/territórios? nos grupos/).waitFor(); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '18-preenchido');
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText(/territórios? nos grupos/).waitFor(); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '18-preenchido'); await btn(ana, 'Ver o que foi feito').click(); await ana.waitForTimeout(200); assert.ok(await ana.locator('#whole path[fill="#22a84f"]').count()); await shot(ana, '19-feito'); await btn(ana, 'Ver os grupos').click();
 const full = await call(ana, 'map', {}); assert.ok(full.blocks.length > before.blocks.length); for (const x of before.blocks) assert.ok(full.blocks.some((y) => y[3] === x[3]));
-assert.equal((await Promise.all((await call(ana, 'state', {})).territories.map((x) => call(ana, 'territory', { id: x.id })))).flatMap((x) => x.blocks).filter((x) => x.note === 'fica').length, 1);
+assert.equal((await Promise.all((await call(ana, 'state', {})).territories.map((x) => call(ana, 'territory', { id: x.id })))).flatMap((x) => x.blocks).filter((x) => x.records[0]?.note === 'fica').length, 1);
 
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();
@@ -203,11 +226,11 @@ const bia = await device({ colorScheme: 'dark' }); await start(bia, 'Outra Congr
 await bia.getByText('Vamos cadastrar').waitFor(); await shot(bia, '8-escuro');
 assert.deepEqual((await call(bia, 'map', {})).blocks, []);
 const other = await call(ana, 'territory', { id: tid });
-for (const [a, b] of [['territory', { id: tid }], ['image', { id: other.imageId }], ['mark', { id: other.blocks[0].id, status: 2, date: '2026-01-01' }], ['remove', { id: tid }], ['save', { id: tid, number: '1', kind: 'map', blocks: [] }], ['save', { number: '9', kind: 'image', imageId: other.imageId, imgW: 9, imgH: 9, blocks: [] }]]) assert.equal((await call(bia, a, b)).status, 400, a);
+for (const [a, b] of [['territory', { id: tid }], ['image', { id: other.imageId }], ['mark', { block: other.blocks[0].id, status: 2, date: '2026-01-01' }], ['remove', { id: tid }], ['save', { id: tid, number: '1', kind: 'map', blocks: [] }], ['save', { number: '9', kind: 'image', imageId: other.imageId, imgW: 9, imgH: 9, blocks: [] }]]) assert.equal((await call(bia, a, b)).status, 400, a);
 await bia.goto(`${URL_}#ajustes`);
 await bia.setInputFiles('#import input', { name: 'c.json', mimeType: 'application/json', buffer: readFileSync(file) }); await btn(bia, 'Trazer').click();
 await bia.getByText('4 de 4 trazidos.').waitFor(); await bia.goto(`${URL_}#`); await bia.getByText('Bairro Novo').waitFor();
-await bia.getByText('Centro <b>x</b>').click(); await bia.getByText('João Lima').waitFor(); await bia.locator('.leaflet-image-layer').waitFor(); await shot(bia, '9-copia');
+await bia.getByText('Centro <b>x</b>').click(); await bia.getByText('João Lima').first().waitFor(); await bia.locator('.leaflet-image-layer').waitFor(); await bia.getByText('2 de 2 quadras feitas').first().waitFor(); await shot(bia, '9-copia'); assert.deepEqual((await call(bia, 'outings', {})).outings.map((x) => x.turns.length).sort(), [0, 2]);
 
 assert.deepEqual((await call(bia, 'state', {})).groups.map((x) => x.name), ['Norte', 'Sul']); assert.equal((await call(bia, 'state', {})).territories.filter((x) => x.group_id).length, 2);
 

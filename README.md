@@ -1,7 +1,7 @@
 # Territórios
 
 App de territórios para congregações, para usar no celular ou no computador. Começa em branco: você
-cadastra os territórios com a foto do cartão ou com o mapa de satélite, desenha as quadras,
+cadastra os territórios com a foto do cartão ou com o mapa da cidade, desenha as quadras,
 cria os acessos e marca o que já foi feito.
 
 [![Publicar no Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/RadameceRitimel/territorios)
@@ -40,12 +40,26 @@ Se a congregação trabalha por grupos, abra **Menu > Grupos**:
 3. Toque em **Dividir as quadras**. Cada território passa a ser de um grupo só, e o que ficar fora das áreas é o campo em conjunto, em verde.
 4. Em **Pessoas e acessos**, diga o grupo de cada pessoa. Ela abre só os territórios do seu grupo e os do campo em conjunto.
 
+## Registros e programação de campo
+
+- Cada vez que uma quadra é trabalhada vira um registro, com quem fez, a data e, se foi só uma parte, o desenho no mapa. As cores mostram quantas vezes ela foi feita no ano de serviço (setembro a agosto).
+- A tela inicial mostra a porcentagem feita; **Menu** tem o histórico e os territórios menos trabalhados.
+- Em **Programação de campo** ficam as saídas, com horário, local e dirigente. O servo de territórios designa um território ou uma quadra para cada saída e acompanha o que já foi feito.
+
+Tipos de acesso, em **Menu > Pessoas e acessos**:
+
+| Tipo | O que faz |
+| --- | --- |
+| Dirigente | Abre os territórios do seu grupo e os designados para as saídas, registra quadras e corrige os próprios registros. |
+| Servo de territórios | Abre todos, cuida da programação de campo, entrega territórios e corrige qualquer registro. |
+| Administrador | Faz tudo, inclusive mapas, grupos e acessos. |
+
 Os dados ficam na conta do Cloudflare de quem publicou. Baixe de vez em quando a cópia de segurança em
 **Menu > Congregação e cópia de segurança**.
 
 ## Para quem mexe no código
 
-- `src/api.js`: servidor (acessos, territórios, marcações). Toda consulta filtra pela congregação da sessão.
+- `src/api.js`: servidor (acessos, territórios, registros, programação). Toda consulta filtra pela congregação da sessão.
 - `public/app.js` e `public/app.css`: telas.
 - `test/fluxo.mjs`: teste completo no navegador. O começo do arquivo diz como rodar.
 - O banco (D1) é criado na publicação e as tabelas, no primeiro acesso.

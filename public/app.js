@@ -80,9 +80,13 @@ async function imageData(id) {
   return images.get(id);
 }
 
-const COLORS = ['#5d7479', '#d98a1c', '#1f8a5b'];
+// Cor pela quantidade de vezes que a quadra foi feita no ano de serviço. Azul: só uma parte.
+const TIMES = ['#ffffff', '#22a84f', '#ffd228', '#ff7a00', '#d92828'], PART = '#67b7dc';
+const markColor = (b) => (b.times ? TIMES[Math.min(4, b.times)] : b.part ? PART : TIMES[0]);
+const timesText = (b) => `${plural(b.times, 'vez', 'vezes')}${b.part ? ' · em parte' : ''}`;
+const legend = () => `<p class="legend small">${[[TIMES[0], 'Falta'], [PART, 'Em parte'], [TIMES[1], '1 vez'], [TIMES[2], '2'], [TIMES[3], '3'], [TIMES[4], '4 ou mais']].map(([c, name]) => `<span>${dot(c)}${name}</span>`).join('')}</p>`;
 
-// Foto e mapa de satélite usam o mesmo componente. Na foto, a largura vale sempre 1000.
+// Foto e mapa da cidade usam o mesmo componente. Na foto, a largura vale sempre 1000.
 async function buildMap(slot, el, t, image) {
   dropMap(slot);
   let map, home;
@@ -101,12 +105,15 @@ async function buildMap(slot, el, t, image) {
     map = L.map(el, { maxZoom: 20 });
     const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 19, attribution: 'Imagens © Esri, Maxar, Earthstar Geographics' });
     const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© colaboradores do OpenStreetMap' });
-    sat.addTo(map);
-    L.control.layers({ Satélite: sat, Ruas: streets }).addTo(map);
+    // Abre no mapa de ruas. Quem prefere o satélite troca nas camadas, e o aparelho lembra.
+    (store.get('mapa') === 'satelite' ? sat : streets).addTo(map);
+    L.control.layers({ Ruas: streets, Satélite: sat }).addTo(map);
+    map.on('baselayerchange', (e) => store.set('mapa', e.layer === sat ? 'satelite' : ''));
     const pts = [...t.blocks.flatMap((b) => b.shape), ...(t.view?.border || [])];
     if (pts.length > 1) home = L.latLngBounds(pts).pad(0.15);
   }
   maps[slot] = map;
+  if (t.kind === 'map' && slot === 'page') locator(map);
   map.zoomControl.setPosition('bottomright');
   if (home) map.fitBounds(home, { maxZoom: t.kind === 'map' ? 18 : 4 });
   else if (t.view) map.setView(t.view.center, t.view.zoom);
@@ -115,16 +122,44 @@ async function buildMap(slot, el, t, image) {
   return map;
 }
 
+// Botão que mostra e acompanha a posição da pessoa no mapa.
+function locator(map) {
+  const control = L.control({ position: 'topleft' });
+  let watch = null, spot = null;
+  const stop = () => { if (watch !== null) navigator.geolocation.clearWatch(watch); watch = null; spot?.remove(); spot = null; };
+  control.onAdd = () => {
+    const b = L.DomUtil.create('button', 'btn locate'); b.type = 'button'; b.title = 'Minha localização'; b.setAttribute('aria-label', 'Minha localização'); b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
+    L.DomEvent.disableClickPropagation(b);
+    const press = (on) => { b.classList.toggle('dark', on); b.setAttribute('aria-pressed', on); };
+    b.onclick = () => {
+      if (watch !== null) { stop(); press(false); return; }
+      if (!navigator.geolocation) { toast('Este aparelho não mostra a localização.'); return; }
+      press(true);
+      watch = navigator.geolocation.watchPosition(({ coords }) => {
+        const at = [coords.latitude, coords.longitude], first = !spot;
+        spot?.remove();
+        spot = L.layerGroup([L.circle(at, { radius: Math.max(8, coords.accuracy || 8), color: '#1677c8', weight: 1, fillOpacity: 0.15, interactive: false }), L.circleMarker(at, { radius: 8, color: '#fff', weight: 3, fillColor: '#1677c8', fillOpacity: 1, interactive: false })]).addTo(map);
+        if (first) map.setView(at, Math.max(map.getZoom(), 17));
+      }, (e) => { stop(); press(false); toast(e.code === 1 ? 'Permita o acesso à localização para ver onde você está.' : 'Não consegui a sua localização agora.'); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+    };
+    return b;
+  };
+  control.addTo(map);
+  map.on('unload', stop);
+}
+
 function drawBlock(layer, block, onClick) {
-  const status = block.status || 0, interactive = !!onClick;
+  const worked = !!(block.times || block.part), interactive = !!onClick;
   const many = block.shape.length > 2;
-  const area = many ? L.polygon(block.shape, { color: (!status && block.color) || COLORS[status], weight: 3, fillOpacity: status ? 0.35 : 0.15, interactive }).addTo(layer) : null;
+  const area = many ? L.polygon(block.shape, { color: block.color || '#5d7479', weight: 3, fillColor: worked ? markColor(block) : block.color || '#5d7479', fillOpacity: worked ? 0.6 : 0.15, interactive }).addTo(layer) : null;
   const at = many ? area.getBounds().getCenter() : block.shape[0];
-  const tag = L.marker(at, { interactive, keyboard: interactive, title: interactive ? `Quadra ${block.label}` : '', icon: L.divIcon({ className: `tag s${status}`, iconSize: [44, 44], html: `<span>${h(block.label)}</span>` }) }).addTo(layer);
+  const tag = L.marker(at, { interactive, keyboard: interactive, title: interactive ? `Quadra ${block.label}` : '', icon: L.divIcon({ className: 'tag', iconSize: [44, 44], html: `<span ${worked ? `style="border-color:${markColor(block)}"` : ''}>${h(block.label)}</span>` }) }).addTo(layer);
   if (onClick) { area?.on('click', onClick); tag.on('click', onClick); }
   drawStrokes(layer, block.strokes || []);
 }
-const drawBorder = (layer, t) => { if (t.view?.border) L.polygon(t.view.border, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(layer); };
+// Linha escura por baixo da amarela, para aparecer tanto no mapa de ruas quanto no satélite.
+const drawBorder = (layer, t) => { if (!t.view?.border) return; L.polygon(t.view.border, { color: '#1c1c1c', weight: 7, opacity: 0.75, fill: false, interactive: false }).addTo(layer); L.polygon(t.view.border, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(layer); };
 const drawStrokes = (layer, strokes) => strokes.forEach((line) => L.polyline(line, { color: '#e02020', weight: 6, opacity: 0.85, interactive: false }).addTo(layer));
 
 // Desenho livre com o dedo. O mapa continua visível por baixo e só para de se mover.
@@ -172,6 +207,8 @@ async function render() {
   dropMap('page');
   const [page, id] = location.hash.slice(1).split('-');
   const me = state.me;
+  // Enquanto a tela nova carrega, a anterior continua visível, mas não aceita toque.
+  view.inert = true;
   $('#top').innerHTML = me ? `<div class="in"><a class="brand" href="#"><img src="${demo?.icon || '/icon.svg'}" alt=""><span>${h(state.space.name)}</span></a><a class="btn" href="#menu">Menu</a></div>` : '';
   try {
     if (!me) await (page === 'comecar' && !state.only ? createPage() : page === 'entrar' || ((page !== 'inicio' || state.only) && knownCode()) ? loginPage() : welcomePage());
@@ -180,7 +217,7 @@ async function render() {
   } catch (e) {
     if (mine === token) view.innerHTML = `<div class="card"><p class="err">${h(e.message)}</p><button class="btn" id="again">Tentar de novo</button></div>`, $('#again').onclick = render;
   }
-  if (mine === token) scrollTo(0, 0);
+  if (mine === token) { view.inert = false; scrollTo(0, 0); }
 }
 const header = (title, back = '', extra = '') => `<div class="head"><a class="btn back" href="#${back}" aria-label="Voltar">‹</a><h1>${h(title)}</h1>${extra}</div>`;
 
@@ -265,9 +302,16 @@ function passwordPage(forced) {
   });
 }
 
+// Soma os registros de uma quadra no ano de serviço.
+const tally = (b) => { const list = b.records.filter((x) => x.worked_on >= state.year); return { ...b, times: list.filter((x) => x.status === 2).length, part: list.some((x) => x.status === 1), strokes: list[0]?.status === 1 ? list[0].strokes : [] }; };
+const countOf = (blocks) => ({ total: blocks.length, done: blocks.filter((b) => b.times).length, partial: blocks.filter((b) => b.part && !b.times).length });
+const doneSince = (blocks, day) => blocks.filter((b) => b.records.some((x) => x.status === 2 && x.worked_on >= day)).length;
+
 const byNumber = (a, b) => a.number.localeCompare(b.number, 'pt-BR', { numeric: true });
 const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const bar = (t) => `<div class="bar" aria-hidden="true"><i style="width:${(100 * t.done) / (t.total || 1)}%"></i><b style="width:${(100 * t.partial) / (t.total || 1)}%"></b></div>`;
+const percent = (t) => (t.total ? Math.round((100 * t.done) / t.total) : 0);
+const yearName = () => { const y = +state.year.slice(0, 4); return `${y}/${y + 1}`; };
 const progress = (t) => (t.total ? `${t.done} de ${plural(t.total, 'quadra feita', 'quadras feitas')}${t.partial ? `, ${t.partial} em parte` : ''}` : 'Nenhuma quadra no mapa');
 
 // Grupos: cada um tem uma cor. O que não é de nenhum grupo é trabalhado por todos juntos.
@@ -282,7 +326,7 @@ const dot = (color) => `<i class="dot" style="background:${color}"></i>`;
 let lastView = null;
 async function wholeMap(all, blocks, border) {
   const spots = new Map();
-  blocks.forEach(([id, shape, group]) => { if (!spots.has(id)) spots.set(id, { id, group, shapes: [] }); spots.get(id).shapes.push(shape); });
+  blocks.forEach(([id, shape, group, , times, part]) => { if (!spots.has(id)) spots.set(id, { id, group, shapes: [], marks: [] }); spots.get(id).shapes.push(shape); spots.get(id).marks.push({ times, part }); });
   const map = await buildMap('page', $('#map'), { kind: 'map', view: { border }, blocks: blocks.map(([, shape]) => ({ shape })) });
   const everything = L.latLngBounds([...blocks.flatMap(([, shape]) => shape), ...(border || [])]), mid = (i) => blocks.map(([, s]) => s[0][i]).sort((a, b) => a - b)[blocks.length >> 1];
   // Começa nos grupos ou, sem eles, perto da maior parte dos territórios; os sítios distantes deixariam a cidade minúscula.
@@ -305,15 +349,16 @@ async function wholeMap(all, blocks, border) {
     });
   };
   map.on('zoomend', thin);
-  const show = (found) => {
+  const show = (found, byWork, strength) => {
     layer.clearLayers(); tags = [];
     const on = new Set(found.map((t) => t.id));
     spots.forEach((spot) => {
       const t = all.find((x) => x.id === spot.id), i = all.indexOf(t), color = teamColor(spot.group) || GROUPS[Math.max(0, i) % GROUPS.length], lit = on.has(spot.id);
       const open = () => (t ? go(`territorio-${t.id}`) : toast(`Este é do ${teamName(spot.group).replace(/^G/, 'g')}.`));
       // No mesmo grupo a cor é uma só: o tom alterna para separar um território do vizinho.
-      const style = { color, weight: lit ? 2 : 1, opacity: lit ? 1 : 0.5, fillOpacity: !lit ? 0.12 : state.groups?.length && i % 2 ? 0.72 : 0.45 };
-      spot.shapes.forEach((s) => (s.length > 2 ? L.polygon(s, style) : L.circleMarker(s[0], { ...style, radius: 9 })).on('click', open).addTo(layer));
+      const style = { color, weight: lit ? 2 : 1, opacity: lit ? 1 : 0.5, fillOpacity: (!lit ? 0.12 : state.groups?.length && i % 2 && !byWork ? 0.72 : 0.45) * strength };
+      const look = (n) => (byWork ? { ...style, fillColor: markColor(spot.marks[n]), fillOpacity: Math.min(1, (lit ? 0.62 : 0.12) * strength) } : style);
+      spot.shapes.forEach((s, n) => (s.length > 2 ? L.polygon(s, look(n)) : L.circleMarker(s[0], { ...look(n), radius: 9 })).on('click', open).addTo(layer));
       if (!lit) return;
       const centers = spot.shapes.map((s) => L.latLngBounds(s).getCenter()), avg = L.latLng(centers.reduce((n, c) => n + c.lat, 0) / centers.length, centers.reduce((n, c) => n + c.lng, 0) / centers.length);
       const at = centers.reduce((a, b) => (avg.distanceTo(b) < avg.distanceTo(a) ? b : a));
@@ -325,43 +370,53 @@ async function wholeMap(all, blocks, border) {
 }
 
 const FILTERS = [['', 'Todos'], ['out', 'Com alguém'], ['free', 'Disponíveis']];
-let filter = '', query = '', chosen = null, listOpen = null;
+let filter = '', query = '', chosen = null, listOpen = null, byWork = store.get('cores') === 'feito', strength = Math.min(1.6, Math.max(0.3, +store.get('forca') || 1));
 
 const pages = {
   async '' (_, current) {
-    if (state.fresh) await refresh();
-    state.fresh = true;
+    await refresh();
     if (!current()) return;
-    const all = state.territories.sort(byNumber), { admin, group: own } = state.me, groups = state.groups || [];
+    const all = state.territories.sort(byNumber), { admin, lead, group: own } = state.me, groups = state.groups || [];
     if (!all.length) {
       view.innerHTML = `<div class="narrow"><div class="card"><h1>${admin ? 'Vamos cadastrar o primeiro território' : 'Nenhum território ainda'}</h1>
-        <p>${admin ? 'Se você tem o arquivo do Google My Maps com a borda da congregação, o app cria os territórios e as quadras sozinho. Se não tem, cadastre um por um, com a foto do cartão ou o satélite.' : groups.length && !own ? 'Peça ao administrador para colocar você no seu grupo.' : 'Quando o administrador cadastrar os territórios, eles aparecem aqui.'}</p>
+        <p>${admin ? 'Se você tem o arquivo do Google My Maps com a borda da congregação, o app cria os territórios e as quadras sozinho. Se não tem, cadastre um por um, com a foto do cartão ou o mapa da cidade.' : groups.length && !own ? 'Peça ao administrador para colocar você no seu grupo.' : 'Quando o administrador cadastrar os territórios, eles aparecem aqui.'}</p>
         ${admin ? '<a class="btn main" href="#sugerir">Criar tudo com o arquivo do mapa</a><a class="btn" href="#editar">Cadastrar um por um</a>' : ''}</div></div>`;
       return;
     }
-    const keys = groups.length ? ['all', ...groups.filter((g) => admin || g.id === own).map((g) => g.id), 'common'] : [];
+    const keys = groups.length ? ['all', ...groups.filter((g) => lead || g.id === own).map((g) => g.id), 'common'] : [];
     if (!keys.includes(chosen)) chosen = keys.length ? (own && keys.includes(own) ? own : 'all') : null;
     const mapped = all.some((t) => t.kind === 'map' && t.total), size = (key) => all.filter((t) => key === 'all' || (t.group_id || 'common') === key).length;
     view.innerHTML = `<div class="head wrap"><h1>Territórios</h1>${admin ? '<a class="btn" href="#sugerir">Criar com arquivo</a><a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
-      ${groups.length && !admin && !own ? '<p class="note">Você ainda não está em um grupo. Peça ao administrador para colocar.</p>' : ''}
+      <nav class="row" id="nav"><a class="btn" href="#programacao">Programação de campo</a><a class="btn" href="#historico">Histórico</a></nav>
+      ${groups.length && !lead && !own ? '<p class="note">Você ainda não está em um grupo. Peça ao administrador para colocar.</p>' : ''}
       ${keys.length ? `<div class="row" id="teams">${keys.map((k) => `<button class="btn" data-g="${k}">${k === 'all' ? 'Todos' : `${dot(teamColor(k))}${h(k === 'common' ? 'Campo em conjunto' : team(k).name)}`} <small>${size(k)}</small></button>`).join('')}</div>` : ''}
-      ${mapped ? `<section class="stack" id="whole"><div class="map" id="map"></div><div class="head"><p class="small muted" style="flex:1">Toque em um território para abrir.${groups.length ? ' Cada cor é um grupo, e o verde é o campo em conjunto.' : ' Cada cor é um território.'}<span id="limit" hidden> A linha amarela é o limite da congregação.</span></p><button class="btn" id="fit">Ver tudo</button></div></section>` : ''}
+      <section class="card cover" aria-live="polite"></section>
+      ${mapped ? `<section class="stack" id="whole"><div class="row" id="paint"><button class="btn" data-w="">${groups.length ? 'Ver os grupos' : 'Ver os territórios'}</button><button class="btn" data-w="1">Ver o que foi feito</button><label class="range small">Cor<input type="range" min="30" max="160" value="${strength * 100}" aria-label="Força das cores"></label></div><div id="legend" hidden>${legend()}</div><div class="map" id="map"></div><div class="head"><p class="small muted" style="flex:1">Toque em um território para abrir.<span id="hue">${groups.length ? ' Cada cor é um grupo, e o verde é o campo em conjunto.' : ' Cada cor é um território.'}</span><span id="limit" hidden> A linha amarela é o limite da congregação.</span></p><button class="btn" id="fit">Ver tudo</button></div></section>` : ''}
       <details id="all"><summary>Lista dos territórios</summary><div class="stack"><input type="search" id="q" placeholder="Procurar número, nome ou pessoa" aria-label="Procurar" value="${h(query)}">
       <div class="row" id="filters">${FILTERS.map(([k, name]) => `<button class="btn" data-k="${k}">${name}</button>`).join('')}</div><div class="list"></div></div></details>`;
     let whole = null;
     const draw = () => {
       $$('#filters button').forEach((b) => { const on = b.dataset.k === filter; b.classList.toggle('dark', on); b.setAttribute('aria-pressed', on); });
       $$('#teams button').forEach((b) => { const on = b.dataset.g === chosen; b.classList.toggle('dark', on); b.setAttribute('aria-pressed', on); });
-      const found = all.filter((t) => (!chosen || chosen === 'all' || (t.group_id || 'common') === chosen) && (!filter || (filter === 'out') === !!t.person) && plain(`${t.number} ${t.name} ${t.person || ''}`).includes(plain(query)));
-      $('.list', view).innerHTML = found.map((t) => `<a class="card terr" href="#territorio-${t.id}"><span class="n" ${groups.length ? `style="box-shadow:inset 0 0 0 3px ${teamColor(t.group_id)}"` : ''}>${h(t.number)}</span><div><h3>${h(t.name)}</h3><small>${progress(t)}</small>
+      const shown = all.filter((t) => !chosen || chosen === 'all' || (t.group_id || 'common') === chosen), sum = { total: 0, done: 0, partial: 0 };
+      shown.forEach((t) => { for (const k in sum) sum[k] += t[k]; });
+      $('.cover', view).innerHTML = `<div class="between row"><h2 class="name">${!chosen || chosen === 'all' ? 'Cobertura da congregação' : h(chosen === 'common' ? 'Campo em conjunto' : teamName(chosen))}</h2><strong class="big">${percent(sum)}%</strong></div>${bar(sum)}<p class="small">${sum.done} de ${plural(sum.total, 'quadra feita', 'quadras feitas')}${sum.partial ? `, ${sum.partial} em parte` : ''} · faltam ${sum.total - sum.done} <span class="muted">(ano de serviço ${yearName()})</span></p>`;
+      $$('#paint button').forEach((b) => { const on = !!b.dataset.w === byWork; b.classList.toggle('dark', on); b.setAttribute('aria-pressed', on); });
+      if (mapped) { $('#legend').hidden = !byWork; $('#hue').hidden = byWork; }
+      const found = shown.filter((t) => (!filter || (filter === 'out') === !!t.person) && plain(`${t.number} ${t.name} ${t.person || ''}`).includes(plain(query)));
+      $('.list', view).innerHTML = found.map((t) => `<a class="card terr" href="#territorio-${t.id}"><span class="n" ${groups.length ? `style="box-shadow:inset 0 0 0 3px ${teamColor(t.group_id)}"` : ''}>${h(t.number)}</span><div><h3>${h(t.name)}</h3><small>${t.total ? `${percent(t)}% · ` : ''}${progress(t)}</small>
         <small class="muted">${t.person ? `Com ${h(t.person)} desde ${br(t.out_on)}` : t.closed_on ? `Disponível. Devolvido em ${br(t.closed_on)}` : 'Disponível'}</small></div></a>`).join('') || '<p class="muted">Nada encontrado.</p>';
-      whole?.show(found);
+      whole?.show(found, byWork, strength);
     };
     // Com muitos territórios o mapa vem primeiro e a lista abre quando a pessoa quiser.
     $('#all').open = listOpen ?? (!mapped || all.length <= 12 || !!query);
     $('#all summary').onclick = () => { listOpen = !$('#all').open; };
     $('#q').oninput = (e) => { query = e.target.value; draw(); };
     $('#filters').onclick = (e) => { if (e.target.dataset.k !== undefined) { filter = e.target.dataset.k; draw(); } };
+    if (mapped) {
+      $('#paint').onclick = (e) => { if (e.target.dataset.w === undefined) return; byWork = !!e.target.dataset.w; store.set('cores', byWork ? 'feito' : ''); draw(); };
+      $('#paint input').onchange = (e) => { strength = e.target.value / 100; store.set('forca', strength); draw(); };
+    }
     if (keys.length) $('#teams').onclick = (e) => { const b = e.target.closest('[data-g]'); if (!b) return; chosen = b.dataset.g; draw(); if (whole && size(chosen)) whole.focus(chosen); };
     draw();
     if (!mapped) return;
@@ -377,30 +432,62 @@ const pages = {
   async territorio(id, current) {
     const t = await api('territory', { id });
     if (!current()) return;
-    const { admin } = state.me, now = t.history.find((x) => !x.in_on), past = t.history.filter((x) => x.in_on);
-    const count = { total: t.blocks.length, done: t.blocks.filter((b) => b.status === 2).length, partial: t.blocks.filter((b) => b.status === 1).length };
+    const { admin, lead } = state.me, now = t.history.find((x) => !x.in_on), past = t.history.filter((x) => x.in_on);
+    t.blocks = t.blocks.map(tally);
+    const count = countOf(t.blocks);
+    const last = (b) => { const x = b.records[0]; return x ? `<small class="muted">${b.times > 1 ? `${b.times} vezes · ` : ''}${x.status === 2 ? 'Feita' : 'Em parte'} em ${br(x.worked_on)} · ${h(x.person)}${x.note ? ` · ${h(x.note)}` : ''}</small>` : ''; };
     view.innerHTML = `${header(`${t.number}${t.name ? ` · ${t.name}` : ''}`, '', admin ? `<a class="btn" href="#editar-${t.id}">Editar</a>` : '')}
-      <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}${bar(count)}<p class="small">${progress(count)}. ${count.total ? 'Toque em uma quadra para marcar.' : ''}</p>
+      <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}<div class="between row total"><p class="small">${progress(count)}${count.total ? ` · faltam ${count.total - count.done}` : ''}.<br><span class="muted">Ano de serviço ${yearName()}</span></p><strong class="big">${percent(count)}%</strong></div>${bar(count)}
+      ${count.total ? `<p class="small">Toque em uma quadra para registrar.</p>${legend()}` : ''}
       <div class="map" id="map"></div></div>
-      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad s${b.status}" data-i="${i}"><span class="st" aria-hidden="true">${['', '½', '✓'][b.status]}</span><b>Quadra ${h(b.label)}</b>${b.status || b.note ? `<small class="muted">${[b.status && `${b.status === 2 ? 'Feita' : 'Em parte'} em ${br(b.worked_on)}`, b.status && h(b.updated_by), h(b.note)].filter(Boolean).join(' · ')}</small>` : ''}</button>`).join('')}</div>
+      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
       ${t.notes ? `<div class="card"><h2>Observações do território</h2><p class="pre">${h(t.notes)}</p></div>` : ''}
       <div class="card"><h2>Com quem está</h2>
-        <p>${now ? `<b>${h(now.person)}</b>, desde ${br(now.out_on)}` : 'Disponível'}</p>
-        ${admin ? `<div class="row">${now ? '<button class="btn main" id="finish">Registrar devolução</button>' : '<button class="btn main" id="assign">Entregar para alguém</button>'}${count.done + count.partial ? '<button class="btn" id="clear">Limpar marcações</button>' : ''}</div>` : ''}
+        <p>${now ? `<b>${h(now.person)}</b>, desde ${br(now.out_on)}<br><small class="muted">Desde a entrega: ${doneSince(t.blocks, now.out_on)} de ${plural(count.total, 'quadra feita', 'quadras feitas')}</small>` : 'Disponível'}</p>
+        ${lead ? `<div class="row">${now ? '<button class="btn main" id="finish">Registrar devolução</button>' : '<button class="btn main" id="assign">Entregar para alguém</button>'}<button class="btn" id="plan">Designar para uma saída</button></div>` : ''}
         ${past.length ? `<table>${past.map((x) => `<tr><td>${h(x.person)}<br><small class="muted">${br(x.out_on)} a ${br(x.in_on)}</small></td><td>${x.done} de ${x.total}</td></tr>`).join('')}</table>` : ''}</div>`;
     $$('.quad', view).forEach((b) => { b.onclick = () => markDialog(t, t.blocks[b.dataset.i]); });
-    if (admin) {
-      if (now) $('#finish').onclick = () => finishDialog(t, count);
+    if (lead) {
+      if (now) $('#finish').onclick = () => finishDialog(t, { ...count, done: doneSince(t.blocks, now.out_on), partial: 0 });
       else $('#assign').onclick = () => assignDialog(t);
-      if ($('#clear')) $('#clear').onclick = () => confirmBox({ title: 'Limpar as marcações?', text: 'Todas as quadras ficam sem marcação, e as observações delas são apagadas. Não dá para desfazer.', action: 'Limpar', danger: true, run: async () => { await api('clear', { id: t.id }); render(); } });
+      $('#plan').onclick = () => planDialog(null, t);
     }
     const map = await buildMap('page', $('#map'), t);
     if (map) { drawBorder(map, t); t.blocks.forEach((b) => drawBlock(map, { ...b, color: teamColor(t.group) }, () => markDialog(t, b))); }
   },
 
+  async historico(_, current) {
+    const { records } = await api('history');
+    if (!current()) return;
+    view.innerHTML = `${header('Histórico', '')}<p class="muted small">Ano de serviço ${yearName()}. ${plural(records.length, 'registro', 'registros')}.</p>
+      ${records.length ? '<input type="search" id="q" placeholder="Procurar território, quadra ou pessoa" aria-label="Procurar">' : ''}<div class="stack" id="log"></div>`;
+    const draw = (text = '') => {
+      const found = records.filter((x) => plain(`${x.number} ${x.name} quadra ${x.label} ${x.person} ${x.note}`).includes(plain(text)));
+      $('#log').innerHTML = found.map((x) => `<div class="card record"><div><a href="#territorio-${x.territory_id}"><b>${h(x.number)}${x.name ? ` · ${h(x.name)}` : ''}</b></a><br>${recordLine(x, `Quadra ${h(x.label)} · `)}</div>${x.own ? `<button class="btn" data-id="${x.id}">Corrigir</button>` : ''}</div>`).join('') || `<p class="muted">${records.length ? 'Nada encontrado.' : 'Nenhuma quadra registrada neste ano de serviço.'}</p>`;
+    };
+    draw();
+    if (records.length) $('#q').oninput = (e) => draw(e.target.value);
+    $('#log').onclick = async (e) => {
+      const x = records.find((y) => y.id === e.target.dataset.id);
+      if (!x) return;
+      try { const t = await api('territory', { id: x.territory_id }), b = t.blocks.find((y) => y.id === x.block_id); recordDialog(t, b, b.records.find((y) => y.id === x.id)); } catch (err) { toast(err.message); }
+    };
+  },
+
+  async menos(_, current) {
+    await refresh();
+    if (!current()) return;
+    const list = leastWorked(state.territories.filter((t) => t.total));
+    view.innerHTML = `${header('Menos trabalhados', '')}<p class="muted small">Ano de serviço ${yearName()}. Os que precisam de mais atenção aparecem primeiro.</p>
+      <div class="list">${list.map((t) => `<a class="card terr" href="#territorio-${t.id}"><span class="n" ${state.groups.length ? `style="box-shadow:inset 0 0 0 3px ${teamColor(t.group_id)}"` : ''}>${h(t.number)}</span><div><h3>${h(t.name)}</h3><small>${percent(t)}% · ${progress(t)}</small><small class="muted">${t.last ? `Última vez em ${br(t.last)}` : 'Nunca trabalhado'}</small></div></a>`).join('') || '<p class="muted">Nenhum território ainda.</p>'}</div>`;
+  },
+
+  programacao: outingsPage,
+
   menu() {
-    const { admin, name } = state.me;
-    view.innerHTML = `<div class="narrow">${header('Menu')}<div class="card"><p>Você entrou como <b>${h(name)}</b>.</p>
+    const { admin, lead, name } = state.me;
+    view.innerHTML = `<div class="narrow">${header('Menu')}<div class="card"><p>Você entrou como <b>${h(name)}</b>${admin ? ', administrador' : lead ? ', servo de territórios' : ''}.</p>
+      <a class="btn" href="#programacao">Programação de campo</a><a class="btn" href="#historico">Histórico</a><a class="btn" href="#menos">Territórios menos trabalhados</a>
       ${admin ? '<a class="btn" href="#pessoas">Pessoas e acessos</a><a class="btn" href="#grupos">Grupos</a><a class="btn" href="#ajustes">Congregação e cópia de segurança</a>' : ''}
       <a class="btn" href="#senha">Trocar minha senha</a><button class="btn bad" id="out">Sair</button></div></div>`;
     $('#out').onclick = async () => { try { await api('logout'); images.clear(); await refresh(); go(''); } catch (e) { toast(e.message); } };
@@ -408,24 +495,37 @@ const pages = {
   senha() { passwordPage(false); },
 };
 
+const leastWorked = (list) => [...list].sort((a, b) => a.done / a.total - b.done / b.total || (a.last || '').localeCompare(b.last || '') || byNumber(a, b));
+const recordLine = (x, before = '') => `<span>${before}${x.status === 2 ? 'Feita' : 'Em parte'} em ${br(x.worked_on)}</span><br><small class="muted">${h(x.person)}${x.note ? ` · ${h(x.note)}` : ''}</small>`;
+
+// Toque na quadra: registra mais uma vez e mostra o que já foi feito nela.
 function markDialog(t, b) {
-  let lines = structuredClone(b.strokes);
-  const option = (value, name) => `<label><input type="checkbox" name="status" value="${value}" ${b.status === value ? 'checked' : ''}>${name}</label>`;
-  openDialog(`<h2>Quadra ${h(b.label)}</h2><form>
-    <fieldset class="pick">${option(2, 'Feita')}${option(1, 'Feita em parte')}<small class="muted" id="off">Para desmarcar, toque de novo.</small></fieldset>
+  recordDialog(t, b, null, b.records.length ? `<h3>Histórico da quadra</h3>${b.records.map((x, i) => `<div class="record"><div>${recordLine(x)}</div>${x.own ? `<button type="button" class="btn" data-fix="${i}">Corrigir</button>` : ''}</div>`).join('')}` : '');
+  $$('[data-fix]', dialog).forEach((x) => { x.onclick = () => recordDialog(t, b, b.records[x.dataset.fix]); });
+}
+
+// Um registro: quem fez, quando e se foi a quadra toda. Sem "old", é um registro novo.
+function recordDialog(t, b, old, extra = '') {
+  dropMap('dialog');
+  let lines = structuredClone(old?.strokes || []);
+  const { lead, name } = state.me, now = old?.status || 2;
+  const option = (value, text) => `<label><input type="radio" name="status" value="${value}" ${now === value ? 'checked' : ''}>${text}</label>`;
+  openDialog(`<h2>${old ? 'Corrigir · ' : ''}Quadra ${h(b.label)}</h2>${!old && b.times !== undefined ? `<p class="muted small">${timesText(b)} neste ano de serviço</p>` : ''}<form>
+    <fieldset class="pick">${option(2, 'Feita')}${option(1, 'Feita em parte')}</fieldset>
     <div class="stack" id="part"><p><b>Marque no mapa a parte feita</b><br><small class="muted">Toque em "Desenhar" e passe o dedo sobre o local.</small></p><div class="map small" id="dmap"></div>
       <div class="row fill"><button type="button" class="btn" id="draw">Desenhar</button><button type="button" class="btn" id="undo">Desfazer</button></div></div>
-    <label class="f" id="when">Data<input type="date" name="date" value="${b.worked_on || today()}" max="${today()}" required></label>
-    <label class="f">Observações<textarea name="note" maxlength="1000">${h(b.note)}</textarea></label>
-    <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Salvar</button></div></form>`);
+    ${lead ? `<label class="f">Quem fez<input name="person" required maxlength="80" list="names" autocomplete="off" value="${h(old?.person || name)}"></label><datalist id="names"></datalist>` : `<p>Quem fez: <b>${h(old?.person || name)}</b></p>`}
+    <label class="f">Data<input type="date" name="date" value="${old?.worked_on || today()}" max="${today()}" required></label>
+    <label class="f"><span>Observações <small id="must">obrigatória: o que foi feito e o que faltou</small></span><textarea name="note" maxlength="1000">${h(old?.note)}</textarea></label>
+    <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Salvar</button></div></form>${old ? '<button class="btn bad" id="gone">Excluir este registro</button>' : ''}${extra}`);
+  if (lead) fillNames($('#names'));
   const form = $('form', dialog), part = $('#part');
   let drawing = false, layer;
   const redraw = () => { layer.clearLayers(); drawStrokes(layer, lines); $('#undo').disabled = !lines.length; };
   const sync = async () => {
-    const status = +($('[name=status]:checked', form)?.value || 0);
-    $('#off').hidden = !status;
+    const status = +form.status.value;
     part.hidden = status !== 1; part.style.display = status === 1 ? '' : 'none';
-    $('#when').style.display = status ? '' : 'none';
+    $('#must').hidden = status !== 1; form.note.required = status === 1;
     if (status !== 1 || layer) return;
     layer = L.layerGroup();
     const only = { ...t, blocks: [b] };
@@ -433,35 +533,151 @@ function markDialog(t, b) {
     if (!map) return;
     if (b.shape.length > 2) map.fitBounds(L.latLngBounds(b.shape).pad(0.2), { maxZoom: t.kind === 'map' ? 19 : 3 });
     else map.setView(b.shape[0], t.kind === 'map' ? 18 : 1);
-    drawBlock(map, { ...b, strokes: [] });
+    drawBlock(map, { label: b.label, shape: b.shape });
     layer.addTo(map); redraw();
     const setDrawing = freehand(map, (line) => { lines.push(line); redraw(); });
     $('#draw').onclick = () => { drawing = !drawing; setDrawing(drawing); $('#draw').classList.toggle('on', drawing); $('#draw').textContent = drawing ? 'Concluir desenho' : 'Desenhar'; };
     $('#undo').onclick = () => { lines.pop(); redraw(); };
   };
-  $$('[name=status]', form).forEach((r, _, both) => { r.onchange = () => { both.forEach((x) => { if (x !== r) x.checked = false; }); sync().catch((e) => { $('.err', form).textContent = e.message; }); }; });
-  sync();
+  $$('[name=status]', form).forEach((r) => { r.onchange = () => sync().catch((e) => { $('.err', form).textContent = e.message; }); });
+  sync().catch((e) => { $('.err', form).textContent = e.message; });
   onSubmit(form, async (d) => {
-    await api('mark', { id: b.id, status: +d.status || 0, date: d.date, note: d.note, strokes: +d.status === 1 ? lines : [] });
+    await api('mark', { id: old?.id, block: b.id, status: +d.status, date: d.date, note: d.note, person: d.person, strokes: +d.status === 1 ? lines : [] });
     dialog.close(); toast('Salvo.'); keepScroll();
   });
+  if (old) $('#gone').onclick = () => confirmBox({ title: 'Excluir este registro?', text: `Quadra ${b.label}, ${br(old.worked_on)}, ${old.person}. A quadra volta a contar como se não tivesse sido feita nesse dia.`, action: 'Excluir', danger: true, run: async () => { await api('unmark', { id: old.id }); toast('Registro excluído.'); keepScroll(); } });
+}
+async function fillNames(list) {
+  try { const { names } = await api('names'); if (list.isConnected) list.innerHTML = names.map((x) => `<option value="${h(x)}">`).join(''); } catch { /* sem a lista, dá para digitar */ }
 }
 const keepScroll = async () => { const y = scrollY; await render(); scrollTo(0, y); };
 
-async function assignDialog(t) {
-  let people = [];
-  try { ({ people } = await api('people')); } catch (e) { toast(e.message); return; }
-  openDialog(`<h2>Entregar o território ${h(t.number)}</h2><form><label class="f">Com quem fica<input name="person" list="names" required maxlength="80" autocomplete="off"></label><datalist id="names">${people.map((p) => `<option value="${h(p.name)}">`).join('')}</datalist>
+function assignDialog(t) {
+  openDialog(`<h2>Entregar o território ${h(t.number)}</h2><form><label class="f">Com quem fica<input name="person" list="names" required maxlength="80" autocomplete="off"></label><datalist id="names"></datalist>
     <label class="f">Data<input type="date" name="date" value="${today()}" required></label><p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Entregar</button></div></form>`);
+  fillNames($('#names'));
   onSubmit($('form', dialog), async (d) => { await api('assign', { id: t.id, ...d }); dialog.close(); toast('Entregue.'); keepScroll(); });
 }
 
 function finishDialog(t, count) {
-  const complete = count.total > 0 && count.done === count.total;
-  openDialog(`<h2>Registrar devolução</h2><form><p>${progress(count)}.</p><label class="f">Data<input type="date" name="date" value="${today()}" required></label>
-    <label class="check"><input type="checkbox" name="clear" ${complete ? 'checked' : ''}>Limpar as marcações para recomeçar do zero</label>
+  openDialog(`<h2>Registrar devolução</h2><form><p>${progress(count)} desde a entrega.</p><label class="f">Data<input type="date" name="date" value="${today()}" required></label>
     <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Registrar</button></div></form>`);
-  onSubmit($('form', dialog), async (d) => { await api('finish', { id: t.id, date: d.date, clear: !!d.clear }); dialog.close(); toast('Devolução registrada.'); keepScroll(); });
+  onSubmit($('form', dialog), async (d) => { await api('finish', { id: t.id, date: d.date }); dialog.close(); toast('Devolução registrada.'); keepScroll(); });
+}
+
+/* ---------- programação de campo ---------- */
+const DAYS = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Primeiro domingo do mês', 'Data especial'];
+const LANES = [['carro', 'Com carro'], ['sem-carro', 'Sem carro suficiente'], ['zoom', 'Pelo Zoom']];
+const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+const weekday = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay();
+const firstSunday = (month) => { const one = `${month}-01`; return shift(one, (7 - weekday(one)) % 7); };
+function nextDay(o) {
+  const now = today();
+  if (o.day === 8) return o.on_date;
+  if (o.day < 7) return shift(now, (o.day - weekday(now) + 7) % 7);
+  const here = firstSunday(now.slice(0, 7));
+  return here >= now ? here : firstSunday(shift(`${now.slice(0, 7)}-01`, 32).slice(0, 7));
+}
+const outingName = (o) => `${o.name || DAYS[o.day]}${o.time ? ` · ${o.time}` : ''}`;
+const leaderOn = (o, day) => o.turns.find(([on]) => on === day)?.[1] || o.leader;
+
+// Feriados nacionais, contando os que dependem da Páscoa.
+function holidays(from) {
+  const list = [];
+  for (const y of [+from.slice(0, 4), +from.slice(0, 4) + 1]) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), k = (19 * a + b - d - g + 15) % 30, l = (32 + 2 * e + 2 * Math.floor(c / 4) - k - (c % 4)) % 7, m = Math.floor((a + 11 * k + 22 * l) / 451), n = k + l - 7 * m + 114;
+    const easter = `${y}-${String(Math.floor(n / 31)).padStart(2, '0')}-${String((n % 31) + 1).padStart(2, '0')}`;
+    list.push([`${y}-01-01`, 'Confraternização Universal'], [shift(easter, -47), 'Carnaval'], [shift(easter, -2), 'Sexta-feira Santa'], [`${y}-04-21`, 'Tiradentes'], [`${y}-05-01`, 'Dia do Trabalho'], [shift(easter, 60), 'Corpus Christi'], [`${y}-09-07`, 'Independência do Brasil'],
+      [`${y}-10-12`, 'Nossa Senhora Aparecida'], [`${y}-11-02`, 'Finados'], [`${y}-11-15`, 'Proclamação da República'], [`${y}-11-20`, 'Consciência Negra'], [`${y}-12-25`, 'Natal']);
+  }
+  return list.filter(([day]) => day >= from).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+}
+
+async function outingsPage(_, current) {
+  const [{ outings, plans }] = await Promise.all([api('outings'), refresh()]);
+  if (!current()) return;
+  const { lead, name } = state.me, now = today();
+  const list = outings.map((o) => ({ ...o, next: nextDay(o) })).filter((o) => lead || o.next >= now).sort((a, b) => (a.next < now) - (b.next < now) || a.next.localeCompare(b.next) || a.time.localeCompare(b.time));
+  const free = holidays(now).filter(([day]) => day <= shift(now, 120) && !outings.some((o) => o.on_date === day)).slice(0, 3);
+  const item = (p, i, all) => {
+    const ready = p.total > 0 && (p.done >= p.total || (p.year >= p.total && p.done > 0));
+    const work = p.block_id ? (ready ? 'Feita' : 'Ainda não foi feita') : p.done ? `${p.done} de ${plural(p.total, 'quadra feita', 'quadras feitas')} desde ${br(p.added_on)}` : `Na lista desde ${br(p.added_on)}. ${Math.round((100 * p.year) / (p.total || 1))}% feito no ano`;
+    return `<li class="plan ${ready ? 'ready' : ''}"><div>${p.territory_id ? `<a href="#territorio-${p.territory_id}"><b>${h(p.number)}${p.name ? ` · ${h(p.name)}` : ''}</b>${p.block_id ? `<br>Quadra ${h(p.label)}` : ''}</a>` : ''}${p.note ? `<p class="pre small">${h(p.note)}</p>` : ''}
+      ${p.territory_id ? `<small class="muted">${ready ? '✓ Concluído. ' : ''}${work}</small>${p.block_id ? '' : bar({ total: p.total, done: p.done, partial: 0 })}` : ''}</div>
+      ${lead ? `<div class="row tools"><button class="btn" data-up="${p.id}" aria-label="Subir" ${i ? '' : 'disabled'}>↑</button><button class="btn" data-down="${p.id}" aria-label="Descer" ${i < all.length - 1 ? '' : 'disabled'}>↓</button><button class="btn bad" data-off="${p.id}">Tirar</button></div>` : ''}</li>`;
+  };
+  view.innerHTML = `${header('Programação de campo', '', lead ? '<button class="btn main" id="add">Criar</button>' : '')}
+    <div class="stack" id="trips">${list.length ? '<p class="note">O território que não for trabalhado continua na lista para a próxima vez.</p>' : `<p class="card">${lead ? 'Crie as saídas de campo da semana, com o dia, o horário e o dirigente. Depois, designe os territórios de cada uma.' : 'As saídas de campo aparecem aqui quando o servo de territórios cadastrar.'}</p>`}
+    ${list.map((o, i) => {
+      const own = plans.filter((p) => p.outing_id === o.id), who = leaderOn(o, o.next), turns = o.turns.filter(([day]) => day >= now), past = o.next < now;
+      return `<section class="card outing"><div class="between row"><h2>${h(outingName(o))}</h2>${past ? '<span class="chip">Já passou</span>' : o.next === now ? '<span class="chip on">Hoje</span>' : ''}</div>
+        <p>${o.name ? `${DAYS[o.day === 8 ? weekday(o.next) : o.day]}, ` : ''}${o.day === 8 ? br(o.next) : `próxima em ${br(o.next)}`}${o.place ? ` · ${h(o.place)}` : ''}${team(o.group_id) ? `<br>${dot(teamColor(o.group_id))} ${h(teamName(o.group_id))}` : ''}<br>Dirigente: <b>${h(who || 'a definir')}</b>${who && plain(who) === plain(name) ? ' <span class="chip on">Você dirige</span>' : ''}</p>
+        ${turns.length ? `<details><summary>Escala dos dirigentes</summary><table>${turns.map(([day, x]) => `<tr><td>${br(day)}</td><td>${h(x)}</td></tr>`).join('')}</table></details>` : ''}
+        ${LANES.map(([key, title]) => { const items = own.filter((p) => p.lane === key); return items.length ? `<h3>${title}</h3><ol class="plans">${items.map(item).join('')}</ol>` : ''; }).join('') || '<p class="muted">Nenhum território designado.</p>'}
+        ${lead ? `<div class="row fill"><button class="btn main" data-plan="${i}">Designar território</button><button class="btn" data-edit="${i}">Editar saída</button></div>` : ''}</section>`;
+    }).join('')}
+    ${lead && free.length ? `<section class="card"><h2>Próximos feriados</h2>${free.map(([day, title]) => `<div class="record"><div><b>${title}</b><br><small class="muted">${DAYS[weekday(day)]}, ${br(day)}</small></div><button class="btn" data-day="${day}" data-title="${title}">Criar saída</button></div>`).join('')}</section>` : ''}</div>`;
+  if (!lead) return;
+  $('#add').onclick = () => outingDialog(null, outings);
+  $('#trips').onclick = async (e) => {
+    const { up, down, off, plan, edit, day, title } = e.target.dataset;
+    if (plan) planDialog(list[plan]);
+    if (edit) outingDialog(list[edit], outings);
+    if (day) outingDialog({ name: title, day: 8, on_date: day, time: '', place: '', leader: '', turns: [] }, outings);
+    if (!up && !down && !off) return;
+    try { await (off ? api('remove-plan', { id: off }) : api('move-plan', { id: up || down, up: !!up })); keepScroll(); } catch (err) { toast(err.message); }
+  };
+}
+
+function outingDialog(o, outings) {
+  const x = o || { name: '', day: 6, time: '', place: '', leader: '', turns: [] };
+  const row = ([day, who] = ['', '']) => `<div class="turn"><input type="date" name="on" value="${day}" aria-label="Data"><input name="who" list="names" maxlength="80" value="${h(who)}" placeholder="Dirigente" aria-label="Dirigente"><button type="button" class="btn" data-x aria-label="Tirar">✕</button></div>`;
+  openDialog(`<h2>${x.id ? 'Editar saída' : 'Criar saída'}</h2><form>
+    <label class="f">Dia<select name="day">${[1, 2, 3, 4, 5, 6, 0, 7, 8].map((d) => `<option value="${d}" ${d === x.day ? 'selected' : ''}>${d === 8 ? 'Data especial ou feriado' : DAYS[d]}</option>`).join('')}</select></label>
+    <label class="f" id="date">Data<input type="date" name="on_date" value="${x.on_date || ''}"></label>
+    <label class="f">Horário<input type="time" name="time" value="${x.time}"></label>
+    <label class="f"><span>Nome <small>Se quiser. Por exemplo: saída do grupo.</small></span><input name="name" maxlength="80" value="${h(x.name)}" autocomplete="off"></label>
+    <label class="f">Local<input name="place" maxlength="120" value="${h(x.place)}" autocomplete="off"></label>
+    ${state.groups.length ? `<label class="f">Grupo<select name="group"><option value="">Todos juntos</option>${state.groups.map((g) => `<option value="${g.id}" ${g.id === x.group_id ? 'selected' : ''}>${h(g.name)}</option>`).join('')}</select></label>` : ''}
+    <label class="f">Dirigente<input name="leader" list="names" maxlength="80" value="${h(x.leader)}" autocomplete="off"></label><datalist id="names"></datalist>
+    <details ${x.turns.length ? 'open' : ''}><summary>O dirigente muda a cada semana?</summary><div class="stack"><div class="stack" id="turns">${x.turns.map(row).join('')}</div><button type="button" class="btn" id="more">Adicionar data</button></div></details>
+    <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Salvar</button></div></form>${x.id ? '<button class="btn bad" id="gone">Excluir saída</button>' : ''}`);
+  const form = $('form', dialog), sync = () => { const on = form.day.value === '8'; $('#date').hidden = !on; form.on_date.required = on; };
+  fillNames($('#names')); form.day.onchange = sync; sync();
+  $('#more').onclick = () => { const last = $$('[name=on]', form).map((i) => i.value).filter(Boolean).sort().pop(), day = +form.day.value; $('#turns').insertAdjacentHTML('beforeend', row([last ? (day === 7 ? firstSunday(shift(`${last.slice(0, 7)}-01`, 32).slice(0, 7)) : shift(last, 7)) : day === 8 ? form.on_date.value : nextDay({ day }), ''])); };
+  $('#turns').onclick = (e) => { if (e.target.dataset.x !== undefined) e.target.parentNode.remove(); };
+  onSubmit(form, async (d) => {
+    const turns = $$('.turn', form).map((el) => [$('[name=on]', el).value, $('[name=who]', el).value.trim()]).filter(([day, who]) => day && who);
+    await api('outing', { id: x.id, name: d.name, day: +d.day, on_date: d.on_date, time: d.time, place: d.place, leader: d.leader, group_id: d.group, turns });
+    dialog.close(); toast('Saída salva.'); keepScroll();
+  });
+  if (x.id) $('#gone').onclick = () => confirmBox({ title: `Excluir a saída ${outingName(x)}?`, text: 'A lista de territórios dela também sai. O que já foi registrado nas quadras continua.', action: 'Excluir', danger: true, run: async () => { await api('remove-outing', { id: x.id }); keepScroll(); } });
+}
+
+// Designar: os menos trabalhados aparecem primeiro, como sugestão. Vem da saída ou da tela do território.
+async function planDialog(o, t) {
+  let outings = [o];
+  if (!o) try { outings = (await api('outings')).outings.filter((x) => nextDay(x) >= today()).sort((a, b) => nextDay(a).localeCompare(nextDay(b))); } catch (e) { toast(e.message); return; }
+  if (!outings.length) { openDialog('<h2>Designar para uma saída</h2><p>Ainda não há saídas de campo cadastradas.</p><a class="btn main" href="#programacao">Abrir a programação de campo</a><button class="btn plain" data-close>Fechar</button>'); return; }
+  const sign = (n, part) => (n ? ['🟢', '🟡', '🟠', '🔴'][Math.min(4, n) - 1] : part ? '🔵' : '⚪');
+  const all = leastWorked(state.territories.filter((x) => x.total)), choice = (x) => `<option value="${x.id}">${h(x.number)}${x.name ? ` · ${h(x.name)}` : ''} (${percent(x)}% feito)</option>`;
+  const own = o?.group_id ? all.filter((x) => x.group_id === o.group_id) : [], rest = all.filter((x) => !own.includes(x));
+  openDialog(`<h2>${o ? h(outingName(o)) : `Designar o território ${h(t.number)}`}</h2><form>
+    ${o ? '' : `<label class="f">Saída<select name="outing">${outings.map((x) => `<option value="${x.id}">${h(outingName(x))} (${br(nextDay(x))})</option>`).join('')}</select></label>`}
+    <label class="f">Como vai ser<select name="lane">${LANES.map(([key, title]) => `<option value="${key}">${title}</option>`).join('')}</select></label>
+    <div class="stack" id="where">${t ? '' : `<label class="f"><span>Território <small>Os menos trabalhados aparecem primeiro.</small></span><select name="territory" required><option value="">Escolha</option>${own.length ? `<optgroup label="${h(teamName(o.group_id))}">${own.map(choice).join('')}</optgroup><optgroup label="Outros">${rest.map(choice).join('')}</optgroup>` : rest.map(choice).join('')}</select></label>`}
+    <label class="f">Quadra<select name="block"><option value="">Território inteiro</option></select></label></div>
+    <label class="f"><span>Orientação <small id="opt">Se quiser.</small></span><textarea name="note" maxlength="500"></textarea></label>
+    <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">Designar</button></div></form>`);
+  const form = $('form', dialog);
+  const blocks = (list) => { form.block.innerHTML = `<option value="">Território inteiro</option>${list.map((b) => `<option value="${b.id}">${sign(b.times, b.part)} Quadra ${h(b.label)} (${timesText(b)})</option>`).join('')}`; };
+  if (t) blocks(t.blocks);
+  else form.territory.onchange = async () => { const id = form.territory.value; blocks([]); if (!id) return; try { const got = await api('territory', { id }); if (form.isConnected && form.territory.value === id) blocks(got.blocks.map(tally)); } catch (e) { $('.err', form).textContent = e.message; } };
+  form.lane.onchange = () => { const zoom = form.lane.value === 'zoom'; $('#where').hidden = zoom; if (form.territory) form.territory.required = !zoom; form.note.required = zoom; $('#opt').hidden = zoom; };
+  onSubmit(form, async (d) => {
+    await api('plan', { outing: o?.id || d.outing, territory: t?.id || d.territory, block: d.block, lane: d.lane, note: d.note });
+    dialog.close(); toast('Designado.'); keepScroll();
+  });
 }
 
 /* ---------- administrador ---------- */
@@ -527,7 +743,7 @@ const adminPages = {
           if (list.length) towns.push(list);
         }
         if (!current()) return;
-        if (!towns.length) throw new Error('Não achei quadras formadas por ruas dentro desta borda. Cadastre os territórios um a um, pelo satélite.');
+        if (!towns.length) throw new Error('Não achei quadras formadas por ruas dentro desta borda. Cadastre os territórios um a um.');
         busy(''); $('#result').hidden = false;
         map = await buildMap('page', $('#map'), { kind: 'map', view: { center: area.points[0], zoom: 14 }, blocks: towns[0] });
         L.polygon(area.points, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(map);
@@ -584,8 +800,8 @@ const adminPages = {
         <label class="f">Nome ou bairro<input name="name" maxlength="100" value="${h(t.name)}"></label>
         <label class="f">Observações <small>Se quiser, por exemplo pontos de referência.</small><textarea name="notes" maxlength="2000">${h(t.notes)}</textarea></label></div>
       ${state.groups?.length ? `<div class="card">${groupField(t.group)}</div>` : ''}
-      <div class="card"><h2>2. Mapa</h2><label class="btn" id="kml"><input type="file"><span>Usar arquivo do Google My Maps</span></label><div class="row fill"><label class="btn" id="photo"><input type="file" accept="image/*"><span>Usar foto do cartão</span></label><button type="button" class="btn" id="sat">Usar mapa de satélite</button></div>
-        <p class="muted small">Com o arquivo ou o satélite, o app sugere as quadras pelas ruas. Com foto ou print, elas são desenhadas à mão.</p></div>
+      <div class="card"><h2>2. Mapa</h2><label class="btn" id="kml"><input type="file"><span>Usar arquivo do Google My Maps</span></label><div class="row fill"><label class="btn" id="photo"><input type="file" accept="image/*"><span>Usar foto do cartão</span></label><button type="button" class="btn" id="sat">Usar o mapa da cidade</button></div>
+        <p class="muted small">Com o arquivo ou o mapa da cidade, o app sugere as quadras pelas ruas. Com foto ou print, elas são desenhadas à mão.</p></div>
       <div class="card" id="step3"><h2>3. Quadras</h2>
         <div class="row" id="search"><input type="search" id="place" placeholder="Cidade, bairro ou rua" aria-label="Procurar lugar" style="flex:1 1 180px"><button type="button" class="btn" id="find">Procurar</button><button type="button" class="btn" id="here">Onde estou</button></div>
         <p id="tip" class="note"></p><div class="map" id="map"></div><div class="row fill" id="tools"></div>
@@ -656,7 +872,7 @@ const adminPages = {
       } catch (e) { if (hints !== mine) return; idle(); toast(e.message); }
       update();
     };
-    const accept = () => { const list = chosen(); idle(); t.blocks = list.map((b, i) => ({ label: String(i + 1), shape: b.shape, status: 0 })); unsaved = true; rows(); update(); };
+    const accept = () => { const list = chosen(); idle(); t.blocks = list.map((b, i) => ({ label: String(i + 1), shape: b.shape })); unsaved = true; rows(); update(); };
     // As sugestões entram no lugar das quadras que já existem.
     const startHints = () => (t.blocks.length
       ? confirmBox({ title: 'Trocar as quadras?', text: 'As quadras atuais dão lugar às sugeridas. As marcações delas são apagadas quando você salvar.', action: 'Sugerir', run: async () => { propose(); } })
@@ -685,7 +901,7 @@ const adminPages = {
     const rows = () => {
       $('#rows').innerHTML = t.blocks.map((b, i) => `<div class="edit-quad"><input data-i="${i}" aria-label="Número da quadra" maxlength="20" value="${h(b.label)}"><button type="button" class="btn bad" data-x="${i}">Apagar</button></div>`).join('');
     };
-    const add = (shape) => { t.blocks.push({ label: nextLabel(), shape: shape.map((p) => [+p.lat.toFixed(6), +p.lng.toFixed(6)]), status: 0 }); drawing = null; placing = false; unsaved = true; rows(); };
+    const add = (shape) => { t.blocks.push({ label: nextLabel(), shape: shape.map((p) => [+p.lat.toFixed(6), +p.lng.toFixed(6)]) }); drawing = null; placing = false; unsaved = true; rows(); };
     const update = () => { paint(); controls(); };
 
     const close = () => {
@@ -747,7 +963,7 @@ const adminPages = {
       } catch (err) { toast(err.message); }
     };
     $('#sat').onclick = () => {
-      if (demo) { toast('O mapa de satélite só funciona no app publicado. Aqui, use uma foto.'); return; }
+      if (demo) { toast('O mapa da cidade só funciona no app publicado. Aqui, use uma foto.'); return; }
       if (t.kind !== 'map') change(async () => { image = null; const near = state.territories.find((x) => x.kind === 'map'); let start = null; if (near) { const other = await api('territory', { id: near.id }); start = { center: other.blocks[0]?.shape[0] || other.view?.center, zoom: 16 }; if (!start.center) start = null; } Object.assign(t, { kind: 'map', imageId: null, view: start, blocks: [] }); unsaved = true; await showMap(); });
     };
     tools.onclick = (e) => {
@@ -770,7 +986,7 @@ const adminPages = {
       const i = e.target.dataset.x;
       if (i === undefined) return;
       const erase = async () => { t.blocks.splice(i, 1); unsaved = true; rows(); update(); };
-      if (t.blocks[i].status) confirmBox({ title: `Apagar a quadra ${t.blocks[i].label}?`, text: 'Ela já tem marcação, que será apagada quando você salvar.', action: 'Apagar', danger: true, run: erase }); else erase();
+      if (t.blocks[i].records?.length) confirmBox({ title: `Apagar a quadra ${t.blocks[i].label}?`, text: 'O histórico dela será apagado quando você salvar.', action: 'Apagar', danger: true, run: erase }); else erase();
     };
     const find = async () => {
       const q = $('#place').value.trim();
@@ -788,7 +1004,7 @@ const adminPages = {
     if (id) $('#del').onclick = () => confirmBox({ title: `Excluir o território ${t.number}?`, text: 'O mapa, as marcações e o histórico dele serão apagados. Não dá para desfazer.', action: 'Excluir', danger: true, run: async () => { await api('remove', { id }); unsaved = false; go(''); } });
 
     onSubmit(form, async (d) => {
-      if (!t.kind) throw new Error('Escolha o mapa: foto do cartão ou satélite.');
+      if (!t.kind) throw new Error('Escolha o mapa: foto do cartão ou mapa da cidade.');
       // Quadra ainda aberta: com três cantos ou mais ela entra; com menos, não há o que guardar.
       if (hints?.busy) throw new Error('Espere as sugestões de quadras aparecerem.');
       if (hints) accept();
@@ -807,7 +1023,7 @@ const adminPages = {
     if (!current()) return;
     view.innerHTML = `<div class="narrow">${header('Pessoas e acessos', 'menu', '<button class="btn main" id="add">Criar</button>')}
       ${people.filter((p) => p.admin).length < 2 ? '<p class="note">Escolha também um segundo administrador. Se você perder a senha, só ele pode criar outra para você.</p>' : ''}
-      <div class="card">${people.map((p, i) => `<button class="btn between" data-i="${i}"><span style="text-align:left"><b>${h(p.name)}</b><br><small class="muted">${h(p.username)}${p.admin ? ' · administrador' : ''}${team(p.group_id) ? ` · ${h(teamName(p.group_id))}` : ''}${p.must_change ? ' · ainda não entrou' : ''}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></div>`;
+      <div class="card">${people.map((p, i) => `<button class="btn between" data-i="${i}"><span style="text-align:left"><b>${h(p.name)}</b><br><small class="muted">${h(p.username)}${p.admin ? ' · administrador' : p.role ? ' · servo de territórios' : ''}${team(p.group_id) ? ` · ${h(teamName(p.group_id))}` : ''}${p.must_change ? ' · ainda não entrou' : ''}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></div>`;
     $('#add').onclick = () => personDialog();
     $$('[data-i]', view).forEach((b) => { b.onclick = () => personDialog(people[b.dataset.i]); });
   },
@@ -859,14 +1075,14 @@ const adminPages = {
       };
       update();
     }
-    if (marked.length) onSubmit($('#split'), (d) => confirmBox({ title: 'Dividir as quadras pelos grupos?', text: 'Os territórios dentro das áreas são refeitos, com nome e número novos. As marcações das quadras continuam, mas o histórico de entregas desses territórios é apagado.', action: 'Dividir', run: () => splitByGroup(blocks, border, marked, +d.size, !!d.fill) }));
+    if (marked.length) onSubmit($('#split'), (d) => confirmBox({ title: 'Dividir as quadras pelos grupos?', text: 'Os territórios dentro das áreas são refeitos, com nome e número novos. As marcações das quadras continuam, mas o histórico de entregas desses territórios e a designação deles para as saídas são apagados.', action: 'Dividir', run: () => splitByGroup(blocks, border, marked, +d.size, !!d.fill) }));
   },
 
   ajustes() {
     const { name, code } = state.space;
     view.innerHTML = `<div class="narrow">${header('Congregação', 'menu')}
       <form class="card" id="rename"><label class="f">Nome<input name="name" required maxlength="80" value="${h(name)}"></label>${state.many ? `<p>Código para entrar: <span class="code">${h(code)}</span></p>` : ''}<p class="err"></p><button class="btn main">Salvar nome</button></form>
-      <div class="card"><h2>Cópia de segurança</h2><p>Guarda num arquivo todos os territórios, mapas, marcações e histórico. Os acessos das pessoas não entram.</p>
+      <div class="card"><h2>Cópia de segurança</h2><p>Guarda num arquivo todos os territórios, mapas, o histórico e as saídas de campo. Os acessos das pessoas e a lista de territórios de cada saída não entram.</p>
         <button class="btn" id="export">Baixar cópia</button><label class="btn" id="import"><input type="file" accept=".json,application/json"><span>Trazer de uma cópia</span></label><p class="muted small" id="busy" role="status"></p></div>
       <div class="card"><h2>Apagar tudo</h2><p>Apaga a congregação, os territórios e os acessos de todos. Não dá para desfazer.</p><button class="btn bad" id="wipe">Apagar a congregação</button></div></div>`;
     onSubmit($('#rename'), async (d) => { await api('rename', d); await refresh(); toast('Nome salvo.'); render(); });
@@ -883,7 +1099,7 @@ const adminPages = {
           out.push({ ...t, image: t.imageId ? (await api('image', { id: t.imageId })).data : null });
         }
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'territorios', version: 1, border: (await api('map')).border, groups: state.groups, territories: out })], { type: 'application/json' }));
+        a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'territorios', version: 1, border: (await api('map')).border, groups: state.groups, outings: (await api('outings')).outings, territories: out })], { type: 'application/json' }));
         a.download = `territorios-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         busy.textContent = `Cópia pronta: ${plural(out.length, 'território', 'territórios')}.`;
       } catch (err) { busy.textContent = err.message; } finally { e.target.disabled = false; }
@@ -891,8 +1107,8 @@ const adminPages = {
     $('#import input').onchange = async (e) => {
       const file = e.target.files[0]; e.target.value = '';
       if (!file) return;
-      let list, limit, teams;
-      try { const data = JSON.parse(await file.text()); if (data.app !== 'territorios' || !Array.isArray(data.territories)) throw 0; list = data.territories; limit = data.border; teams = data.groups || []; }
+      let list, limit, teams, trips;
+      try { const data = JSON.parse(await file.text()); if (data.app !== 'territorios' || !Array.isArray(data.territories)) throw 0; list = data.territories; limit = data.border; teams = data.groups || []; trips = data.outings || []; }
       catch { toast('Este arquivo não é uma cópia deste app.'); return; }
       confirmBox({ title: 'Trazer desta cópia?', text: `${plural(list.length, 'território será incluído', 'territórios serão incluídos')}. Os que já estão no app continuam como estão, então os repetidos aparecem duas vezes.`, action: 'Trazer', run: async () => {
         let n = 0;
@@ -904,6 +1120,7 @@ const adminPages = {
             const imageId = t.image ? (await api('upload', { data: t.image })).id : null;
             await api('restore', { ...t, group: ids[t.group], image: undefined, imageId }); n += 1;
           }
+          for (const o of trips) await api('outing', { ...o, id: undefined, group_id: ids[o.group_id] });
           if (limit && !(await api('map')).border) await api('border', { points: limit });
         } catch (err) { throw new Error(`Parou no território ${n + 1} de ${list.length}: ${err.message}`); } finally { busy.textContent = `${n} de ${list.length} trazidos.`; }
       } });
@@ -965,21 +1182,25 @@ function invite(name, username, password, isNew) {
 
 const groupField = (id, none = 'Campo em conjunto') => `<label class="f">Grupo<select name="group"><option value="">${none}</option>${state.groups.map((g) => `<option value="${g.id}" ${g.id === id ? 'selected' : ''}>${h(g.name)}</option>`).join('')}</select></label>`;
 
+const ROLES = [['', 'Dirigente', 'Abre os territórios do seu grupo, registra as quadras e vê a programação de campo.'], ['servo', 'Servo de territórios', 'Abre todos os territórios, cuida da programação de campo, entrega territórios e corrige registros.'], ['admin', 'Administrador', 'Faz tudo: também cadastra os mapas, os grupos e os acessos.']];
+
 function personDialog(p) {
   const self = p?.id === state.me.id;
   openDialog(`<h2>${p ? h(p.name) : 'Criar acesso'}</h2><form><label class="f">Nome<input name="name" required maxlength="80" value="${h(p?.name)}" autocomplete="off"></label>
     ${p ? `<p>Usuário: <b>${h(p.username)}</b></p>` : userField.replace('autocomplete="username"', 'autocomplete="off"')}
     ${state.groups?.length ? groupField(p?.group_id, 'Nenhum') : ''}
-    <label class="check"><input type="checkbox" name="admin" ${p?.admin ? 'checked' : ''}>Administrador: cadastra territórios e cria acessos</label>
+    <label class="f">Tipo de acesso<select name="role">${ROLES.map(([key, title]) => `<option value="${key}" ${key === (p?.admin ? 'admin' : p?.role || '') ? 'selected' : ''}>${title}</option>`).join('')}</select></label><p class="muted small" id="can"></p>
     <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">${p ? 'Salvar' : 'Criar acesso'}</button></div></form>
     ${p && !self ? '<div class="row fill"><button class="btn" id="reset">Criar senha nova</button><button class="btn bad" id="gone">Excluir acesso</button></div>' : ''}`);
   const form = $('form', dialog);
   if (!p) linkUsername(form);
+  const explain = () => { $('#can').textContent = ROLES.find(([key]) => key === form.role.value)[2]; };
+  form.role.onchange = explain; explain();
   onSubmit(form, async (d) => {
-    const isAdmin = !!d.admin;
-    if (p) { await api('person', { id: p.id, name: d.name, admin: isAdmin, group: d.group }); dialog.close(); if (self) await refresh(); render(); return; }
+    const isAdmin = d.role === 'admin', servo = d.role === 'servo';
+    if (p) { await api('person', { id: p.id, name: d.name, admin: isAdmin, servo, group: d.group }); dialog.close(); if (self) await refresh(); render(); return; }
     const password = tempPassword(), username = d.username.trim().toLowerCase();
-    await api('person', { name: d.name, username, admin: isAdmin, group: d.group, key: await passKey(password, state.space.code, username) });
+    await api('person', { name: d.name, username, admin: isAdmin, servo, group: d.group, key: await passKey(password, state.space.code, username) });
     invite(d.name.trim(), username, password, true);
   });
   if (p && !self) {
