@@ -18,6 +18,10 @@ const TABLES = [
   `CREATE INDEX IF NOT EXISTS assignments_space ON assignments(space_id)`,
   `CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS images_space ON images(space_id)`,
+  `CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, space_id TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL, area TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS groups_space ON groups(space_id)`,
+  `CREATE TABLE IF NOT EXISTS territory_groups (territory_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, group_id TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS user_groups (user_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, group_id TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS borders (space_id TEXT PRIMARY KEY, points TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
 ];
@@ -98,21 +102,37 @@ async function currentUser(db, request) {
   const token = cookieToken(request);
   if (!token) return null;
   return db.prepare(
-    `SELECT u.id, u.space_id, u.username, u.name, u.admin, u.must_change, s.name AS space_name, s.code
+    `SELECT u.id, u.space_id, u.username, u.name, u.admin, u.must_change, s.name AS space_name, s.code,
+       (SELECT group_id FROM user_groups g WHERE g.user_id = u.id) AS group_id
      FROM sessions x JOIN users u ON u.id = x.user_id JOIN spaces s ON s.id = u.space_id
      WHERE x.hash = ? AND x.expires > ?`,
   ).bind(await sha(token), Date.now()).first();
 }
 
+// Cada pessoa abre os territórios do seu grupo e os que não são de grupo nenhum. O administrador abre todos.
+const mine = (me, column) => (me.admin ? '1 = 1' : `NOT EXISTS (SELECT 1 FROM territory_groups g WHERE g.territory_id = ${column} AND g.group_id IS NOT ${me.group_id ? `'${me.group_id}'` : 'NULL'})`);
+
 const territoryOf = async (db, me, id) =>
-  (await db.prepare('SELECT * FROM territories WHERE id = ? AND space_id = ?').bind(String(id), me.space_id).first())
-  || bad('Este território não existe mais.');
+  (await db.prepare(`SELECT t.*, (SELECT group_id FROM territory_groups g WHERE g.territory_id = t.id) AS group_id FROM territories t WHERE t.id = ? AND t.space_id = ? AND ${mine(me, 't.id')}`).bind(String(id), me.space_id).first())
+  || bad('Este território não existe mais ou é de outro grupo.');
+
+// Liga um território ou uma pessoa a um grupo da mesma congregação. Sem grupo, desliga.
+const link = (db, me, table, id, group) => {
+  const column = table === 'user_groups' ? 'user_id' : 'territory_id';
+  return [
+    db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).bind(id),
+    db.prepare(`INSERT INTO ${table} (${column}, space_id, group_id) SELECT ?, space_id, id FROM groups WHERE id = ? AND space_id = ?`).bind(id, String(group || ''), me.space_id),
+  ];
+};
 
 const memberOf = async (db, me, id) =>
   (await db.prepare('SELECT * FROM users WHERE id = ? AND space_id = ?').bind(String(id), me.space_id).first())
   || bad('Esta pessoa não está mais na lista.');
 
 const adminCount = (db, me) => db.prepare('SELECT COUNT(*) AS n FROM users WHERE space_id = ? AND admin = 1').bind(me.space_id).first('n');
+
+const groupsOf = async (db, me) =>
+  (await db.prepare('SELECT id, name, color, area FROM groups WHERE space_id = ? ORDER BY created_at, name').bind(me.space_id).all()).results.map((g) => ({ ...g, area: JSON.parse(g.area || 'null') }));
 
 // Ações abertas, sem login.
 const open = {
@@ -158,6 +178,7 @@ const open = {
     if (!me) return { me: null, only: many ? null : await db.prepare('SELECT name, code FROM spaces LIMIT 1').first() };
     const territories = await db.prepare(
       `SELECT t.id, t.number, t.name, t.kind,
+        (SELECT group_id FROM territory_groups g WHERE g.territory_id = t.id) AS group_id,
         (SELECT COUNT(*) FROM blocks b WHERE b.territory_id = t.id) AS total,
         (SELECT COUNT(*) FROM blocks b WHERE b.territory_id = t.id AND b.status = 2) AS done,
         (SELECT COUNT(*) FROM blocks b WHERE b.territory_id = t.id AND b.status = 1) AS partial,
@@ -165,12 +186,13 @@ const open = {
         (SELECT person FROM assignments a WHERE a.territory_id = t.id AND a.in_on IS NULL) AS person,
         (SELECT out_on FROM assignments a WHERE a.territory_id = t.id AND a.in_on IS NULL) AS out_on,
         (SELECT MAX(in_on) FROM assignments a WHERE a.territory_id = t.id) AS closed_on
-       FROM territories t WHERE t.space_id = ?`,
+       FROM territories t WHERE t.space_id = ? AND ${mine(me, 't.id')}`,
     ).bind(me.space_id).all();
     return {
-      me: { id: me.id, name: me.name, username: me.username, admin: !!me.admin, mustChange: !!me.must_change },
+      me: { id: me.id, name: me.name, username: me.username, admin: !!me.admin, mustChange: !!me.must_change, group: me.group_id },
       space: { name: me.space_name, code: me.code },
       many,
+      groups: await groupsOf(db, me),
       territories: territories.results,
     };
   },
@@ -179,9 +201,9 @@ const open = {
 // Ações de quem já entrou.
 const member = {
   async map({ db, me }) {
-    const rows = await db.prepare(`SELECT b.territory_id AS id, b.shape FROM blocks b JOIN territories t ON t.id = b.territory_id WHERE t.space_id = ? AND t.kind = 'map' ORDER BY b.pos`).bind(me.space_id).all();
+    const rows = await db.prepare(`SELECT b.id, b.territory_id, b.shape, (SELECT group_id FROM territory_groups g WHERE g.territory_id = t.id) AS group_id FROM blocks b JOIN territories t ON t.id = b.territory_id WHERE t.space_id = ? AND t.kind = 'map' ORDER BY b.pos`).bind(me.space_id).all();
     const border = await db.prepare('SELECT points FROM borders WHERE space_id = ?').bind(me.space_id).first();
-    return { border: JSON.parse(border?.points || 'null'), blocks: rows.results.map((b) => [b.id, JSON.parse(b.shape)]) };
+    return { border: JSON.parse(border?.points || 'null'), blocks: rows.results.map((b) => [b.territory_id, JSON.parse(b.shape), b.group_id, b.id]) };
   },
   async territory({ db, me, body }) {
     const t = await territoryOf(db, me, body.id);
@@ -190,19 +212,19 @@ const member = {
       db.prepare('SELECT id, person, out_on, in_on, done, total FROM assignments WHERE territory_id = ? ORDER BY in_on IS NOT NULL, in_on DESC, out_on DESC').bind(t.id),
     ]);
     return {
-      id: t.id, number: t.number, name: t.name, notes: t.notes, kind: t.kind, imageId: t.image_id, imgW: t.img_w, imgH: t.img_h,
+      id: t.id, number: t.number, name: t.name, notes: t.notes, group: t.group_id, kind: t.kind, imageId: t.image_id, imgW: t.img_w, imgH: t.img_h,
       view: JSON.parse(t.view || 'null'),
       blocks: blocks.results.map((b) => ({ ...b, shape: JSON.parse(b.shape), strokes: JSON.parse(b.strokes) })),
       history: history.results,
     };
   },
   async image({ db, me, body }) {
-    const row = await db.prepare('SELECT data FROM images WHERE id = ? AND space_id = ?').bind(String(body.id), me.space_id).first();
+    const row = await db.prepare(`SELECT data FROM images i WHERE id = ? AND space_id = ? AND ${me.admin ? '1 = 1' : `EXISTS (SELECT 1 FROM territories t WHERE t.image_id = i.id AND ${mine(me, 't.id')})`}`).bind(String(body.id), me.space_id).first();
     return { data: row?.data || bad('A imagem do mapa não foi encontrada.') };
   },
   async mark({ db, me, body }) {
     const status = [0, 1, 2].includes(body.status) ? body.status : bad('Escolha a situação da quadra.');
-    const result = await db.prepare('UPDATE blocks SET status = ?, worked_on = ?, note = ?, strokes = ?, updated_by = ? WHERE id = ? AND space_id = ?')
+    const result = await db.prepare(`UPDATE blocks SET status = ?, worked_on = ?, note = ?, strokes = ?, updated_by = ? WHERE id = ? AND space_id = ? AND ${mine(me, 'blocks.territory_id')}`)
       .bind(status, status ? date(body.date) : null, text(body.note, 1000, 'Observações', false), status === 1 ? strokes(body.strokes || []) : '[]', me.name, String(body.id), me.space_id).run();
     if (!result.meta.changes) bad('Esta quadra não existe mais. Abra o território de novo.');
     return {};
@@ -272,6 +294,7 @@ const admin = {
     t.blocks.forEach((b, pos) => sql.push(b.id
       ? db.prepare('UPDATE blocks SET pos=?, label=?, shape=? WHERE id=?').bind(pos, b.label, b.shape, b.id)
       : db.prepare('INSERT INTO blocks (id, territory_id, space_id, pos, label, shape) VALUES (?,?,?,?,?,?)').bind(random(12), id, me.space_id, pos, b.label, b.shape)));
+    if (body.group !== undefined) sql.push(...link(db, me, 'territory_groups', id, body.group));
     await db.batch(sql);
     return { id };
   },
@@ -293,13 +316,14 @@ const admin = {
       sql.push(db.prepare('INSERT INTO assignments (id, territory_id, space_id, person, out_on, in_on, done, total) VALUES (?,?,?,?,?,?,?,?)')
         .bind(random(12), id, me.space_id, text(h.person, 80, 'Nome'), date(h.out_on), h.in_on ? date(h.in_on) : null, Number(h.done) || 0, Number(h.total) || 0));
     }
+    sql.push(...link(db, me, 'territory_groups', id, body.group));
     await db.batch(sql);
     return { id };
   },
   async remove({ db, me, body }) {
     const t = await territoryOf(db, me, body.id);
     await db.batch([
-      ...['blocks', 'assignments'].map((table) => db.prepare(`DELETE FROM ${table} WHERE territory_id = ?`).bind(t.id)),
+      ...['blocks', 'assignments', 'territory_groups'].map((table) => db.prepare(`DELETE FROM ${table} WHERE territory_id = ?`).bind(t.id)),
       db.prepare('DELETE FROM territories WHERE id = ?').bind(t.id),
       db.prepare('DELETE FROM images WHERE id = ? AND id NOT IN (SELECT image_id FROM territories WHERE image_id IS NOT NULL)').bind(t.image_id || ''),
     ]);
@@ -332,21 +356,25 @@ const admin = {
     return {};
   },
   async people({ db, me }) {
-    return { people: (await db.prepare('SELECT id, username, name, admin, must_change FROM users WHERE space_id = ? ORDER BY name COLLATE NOCASE').bind(me.space_id).all()).results };
+    return { people: (await db.prepare('SELECT id, username, name, admin, must_change, (SELECT group_id FROM user_groups g WHERE g.user_id = users.id) AS group_id FROM users WHERE space_id = ? ORDER BY name COLLATE NOCASE').bind(me.space_id).all()).results };
   },
   async person({ db, me, body }) {
     const name = text(body.name, 80, 'Nome'), isAdmin = body.admin ? 1 : 0;
     if (body.id) {
       const row = await memberOf(db, me, body.id);
       if (row.admin && !isAdmin && (await adminCount(db, me)) < 2) bad('É preciso ficar pelo menos um administrador.');
-      await db.prepare('UPDATE users SET name = ?, admin = ? WHERE id = ?').bind(name, isAdmin, row.id).run();
+      await db.batch([db.prepare('UPDATE users SET name = ?, admin = ? WHERE id = ?').bind(name, isAdmin, row.id), ...link(db, me, 'user_groups', row.id, body.group)]);
       return {};
     }
     const user = username(body.username), salt = random(16);
     if (await db.prepare('SELECT 1 FROM users WHERE space_id = ? AND username = ?').bind(me.space_id, user).first()) bad('Este usuário já existe. Escolha outro.');
     if ((await db.prepare('SELECT COUNT(*) AS n FROM users WHERE space_id = ?').bind(me.space_id).first('n')) >= 300) bad('Limite de 300 pessoas.');
-    await db.prepare('INSERT INTO users (id, space_id, username, name, admin, salt, hash, must_change) VALUES (?,?,?,?,?,?,?,1)')
-      .bind(random(12), me.space_id, user, name, isAdmin, salt, await sha(salt + passKey(body.key))).run();
+    const id = random(12);
+    await db.batch([
+      db.prepare('INSERT INTO users (id, space_id, username, name, admin, salt, hash, must_change) VALUES (?,?,?,?,?,?,?,1)')
+        .bind(id, me.space_id, user, name, isAdmin, salt, await sha(salt + passKey(body.key))),
+      ...link(db, me, 'user_groups', id, body.group),
+    ]);
     return {};
   },
   async reset({ db, me, body }) {
@@ -361,7 +389,52 @@ const admin = {
   async 'remove-person'({ db, me, body }) {
     const row = await memberOf(db, me, body.id);
     if (row.id === me.id) bad('Você não pode excluir o seu próprio acesso.');
-    await db.batch([db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id), db.prepare('DELETE FROM users WHERE id = ?').bind(row.id)]);
+    await db.batch([db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id), db.prepare('DELETE FROM user_groups WHERE user_id = ?').bind(row.id), db.prepare('DELETE FROM users WHERE id = ?').bind(row.id)]);
+    return {};
+  },
+  async group({ db, me, body }) {
+    const name = text(body.name, 40, 'Nome do grupo'), color = /^#[0-9a-f]{6}$/.test(body.color) ? body.color : bad('Escolha a cor.');
+    const area = body.area ? JSON.stringify(points(body.area, 300)) : null;
+    if (body.id) {
+      const done = await db.prepare('UPDATE groups SET name = ?, color = ?, area = ? WHERE id = ? AND space_id = ?').bind(name, color, area, String(body.id), me.space_id).run();
+      if (!done.meta.changes) bad('Este grupo não existe mais.');
+      return { id: body.id };
+    }
+    if ((await groupsOf(db, me)).length >= 30) bad('Limite de 30 grupos.');
+    const id = random(12);
+    await db.prepare('INSERT INTO groups (id, space_id, name, color, area, created_at) VALUES (?,?,?,?,?,?)').bind(id, me.space_id, name, color, area, Date.now()).run();
+    return { id };
+  },
+  async 'remove-group'({ db, me, body }) {
+    await db.batch(['territory_groups WHERE group_id', 'user_groups WHERE group_id', 'groups WHERE id'].map((from) => db.prepare(`DELETE FROM ${from} = ? AND space_id = ?`).bind(String(body.id), me.space_id)));
+    return {};
+  },
+  // Redistribui quadras que já existem em territórios novos, sem perder as marcações. Os territórios que ficam vazios saem.
+  // Tudo vai em listas JSON, porque o plano gratuito limita a quantidade de comandos por pedido.
+  async divide({ db, me, body }) {
+    if (!Array.isArray(body.territories) || !Array.isArray(body.keep) || !body.territories.length || body.territories.length > 500 || body.keep.length > 1000) bad('Pedido inválido.');
+    const made = body.territories.map((t) => ({
+      id: random(12), number: text(t.number, 20, 'Número'), name: text(t.name, 100, 'Nome', false), group: String(t.group || ''),
+      view: JSON.stringify({ center: isPoint(t.center) ? t.center : bad('Pedido inválido.'), zoom: 17 }), blocks: Array.isArray(t.blocks) ? t.blocks.map(String) : bad('Pedido inválido.'),
+    }));
+    const moves = JSON.stringify(made.flatMap((t) => t.blocks.map((b, i) => [b, t.id, i])));
+    const from = `SELECT DISTINCT territory_id FROM blocks WHERE space_id = ?1 AND id IN (SELECT json_extract(value, '$[0]') FROM json_each(?2))`;
+    const old = JSON.stringify((await db.prepare(from).bind(me.space_id, moves).all()).results.map((x) => x.territory_id));
+    const busy = await db.prepare('SELECT t.number FROM territories t JOIN assignments a ON a.territory_id = t.id AND a.in_on IS NULL WHERE t.space_id = ?1 AND t.id IN (SELECT value FROM json_each(?2)) LIMIT 1').bind(me.space_id, old).first();
+    if (busy) bad(`O território ${busy.number} está com alguém. Registre a devolução antes de dividir de novo.`);
+    const empty = 'IN (SELECT value FROM json_each(?2)) AND space_id = ?1 AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.territory_id =';
+    await db.batch([
+      db.prepare(`INSERT INTO territories (id, space_id, number, name, notes, kind, view, created_at)
+        SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.number'), json_extract(value, '$.name'), '', 'map', json_extract(value, '$.view'), ?3 FROM json_each(?2)`).bind(me.space_id, JSON.stringify(made), Date.now()),
+      db.prepare(`INSERT INTO territory_groups (territory_id, space_id, group_id)
+        SELECT json_extract(j.value, '$.id'), ?1, g.id FROM json_each(?2) j JOIN groups g ON g.id = json_extract(j.value, '$.group') AND g.space_id = ?1`).bind(me.space_id, JSON.stringify(made)),
+      db.prepare(`UPDATE blocks SET territory_id = j.t, pos = j.p, label = CAST(j.p + 1 AS TEXT)
+        FROM (SELECT json_extract(value, '$[0]') AS b, json_extract(value, '$[1]') AS t, json_extract(value, '$[2]') AS p FROM json_each(?2)) j WHERE blocks.id = j.b AND blocks.space_id = ?1`).bind(me.space_id, moves),
+      db.prepare(`UPDATE territories SET number = j.n FROM (SELECT json_extract(value, '$[0]') AS t, json_extract(value, '$[1]') AS n FROM json_each(?2)) j WHERE territories.id = j.t AND territories.space_id = ?1`)
+        .bind(me.space_id, JSON.stringify(body.keep.map(([id, number]) => [String(id), text(number, 20, 'Número')]))),
+      ...['territory_groups', 'assignments'].map((table) => db.prepare(`DELETE FROM ${table} WHERE territory_id ${empty} ${table}.territory_id)`).bind(me.space_id, old)),
+      db.prepare(`DELETE FROM territories WHERE id ${empty} territories.id)`).bind(me.space_id, old),
+    ]);
     return {};
   },
   // Limite da congregação inteira. Sem pontos, apaga.
@@ -379,7 +452,7 @@ const admin = {
     if (body.confirm !== me.space_name) bad('O nome digitado não confere.');
     await db.batch([
       db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE space_id = ?)').bind(me.space_id),
-      ...['blocks', 'assignments', 'images', 'territories', 'users', 'borders'].map((table) => db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(me.space_id)),
+      ...['blocks', 'assignments', 'images', 'territories', 'users', 'borders', 'groups', 'territory_groups', 'user_groups'].map((table) => db.prepare(`DELETE FROM ${table} WHERE space_id = ?`).bind(me.space_id)),
       db.prepare('DELETE FROM spaces WHERE id = ?').bind(me.space_id),
     ]);
     return {};

@@ -253,15 +253,36 @@ export function group(blocks, target) {
     if (parts < 2) return [list];
     const xs = list.map((b) => b.m[0]), ys = list.map((b) => b.m[1]);
     const axis = Math.max(...xs) - Math.min(...xs) > Math.max(...ys) - Math.min(...ys) ? 0 : 1;
-    const half = Math.floor(parts / 2), sorted = [...list].sort((a, b) => a.m[axis] - b.m[axis]), at = Math.round((list.length * half) / parts);
+    const half = Math.floor(parts / 2), sorted = [...list].sort((a, b) => a.m[axis] - b.m[axis]), ideal = Math.round((list.length * half) / parts);
+    // Perto da metade, corta no maior vão, para um terreno vazio ou uma avenida larga não ficar no meio de um território.
+    const play = Math.round(target * 0.35), gap = (i) => sorted[i].m[axis] - sorted[i - 1].m[axis] - Math.abs(i - ideal) * 4;
+    let at = ideal;
+    for (let i = Math.max(1, ideal - play); i <= Math.min(list.length - 1, ideal + play); i += 1) if (gap(i) > gap(at)) at = i;
     return [...split(sorted.slice(0, at), half), ...split(sorted.slice(at), parts - half)];
   };
   const order = new Map(blocks.map((b, i) => [b, i]));
   return split(blocks.map((b) => { b.m = p.to(b.inside); return b; }), Math.max(1, Math.round(blocks.length / target))).map((g) => g.sort((a, b) => order.get(a) - order.get(b)));
 }
 
+// Separa as quadras pela área de cada grupo. As linhas são traçadas à mão: quadra a até 120 m de uma área entra na mais próxima.
+export function byArea(blocks, areas) {
+  const p = plane(areas.flat()), polys = areas.map((area) => area.map(p.to));
+  const away = ([x, y], poly) => Math.min(...poly.map(([ax, ay], i) => {
+    const [bx, by] = poly[(i + 1) % poly.length], dx = bx - ax, dy = by - ay, k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(ax + k * dx - x, ay + k * dy - y);
+  }));
+  const out = areas.map(() => []);
+  blocks.forEach((b) => {
+    const at = p.to(b.inside); let best = polys.findIndex((poly) => inside(at, poly));
+    if (best < 0) { const far = polys.map((poly) => away(at, poly)), near = Math.min(...far); if (near < 120) best = far.indexOf(near); }
+    if (best >= 0) out[best].push(b);
+  });
+  return out;
+}
+
 // Ordem da numeração: começa no centro da cidade maior e vai para o vizinho mais próximo; povoados e sítios ficam por último.
 export function inOrder(towns, places) {
+  towns = towns.filter((groups) => groups.length);
   const spots = towns.map((groups) => groups.map((blocks) => ({ blocks, at: [0, 1].map((i) => blocks.reduce((sum, b) => sum + b.inside[i] / blocks.length, 0)) })));
   const all = spots.flat();
   if (!all.length) return [];

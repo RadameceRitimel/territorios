@@ -31,6 +31,15 @@ O jeito mais rápido é partir da borda da congregação:
 
 É uma sugestão: confira antes de usar, principalmente em sítios e bairros novos, onde o mapa pode ter ruas faltando.
 
+## Grupos
+
+Se a congregação trabalha por grupos, abra **Menu > Grupos**:
+
+1. Crie cada grupo, com nome e cor.
+2. Toque em **Marcar a área** e contorne no mapa a parte de cada um.
+3. Toque em **Dividir as quadras**. Cada território passa a ser de um grupo só, e o que ficar fora das áreas é o campo em conjunto, em verde.
+4. Em **Pessoas e acessos**, diga o grupo de cada pessoa. Ela abre só os territórios do seu grupo e os do campo em conjunto.
+
 Os dados ficam na conta do Cloudflare de quem publicou. Baixe de vez em quando a cópia de segurança em
 **Menu > Congregação e cópia de segurança**.
 

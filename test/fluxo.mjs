@@ -163,6 +163,30 @@ await ana.goto(`${URL_}#sugerir`); await ana.setInputFiles('#file input', kml(['
 await btn(ana, 'Criar 3 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 3 territórios criados.').waitFor();
 await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.getByText('Desfeito.').waitFor(); assert.equal((await call(ana, 'map', {})).border, null); assert.equal((await call(ana, 'state', {})).territories.length, 3);
 
+// Grupos: áreas no mapa, divisão das quadras sem perder marcações, e cada pessoa só com o seu
+const before = await call(ana, 'map', {}), file6 = (await call(ana, 'state', {})).territories.find((x) => x.name === 'Bairro do Arquivo'), all6 = await call(ana, 'territory', { id: file6.id });
+await call(ana, 'mark', { id: all6.blocks[0].id, status: 2, date: '2026-01-02', note: 'fica' });
+await ana.goto(`${URL_}#grupos`); await btn(ana, 'Criar').click(); await ana.fill('dialog [name=name]', 'Norte'); await btn(ana, 'Criar grupo').click(); await ana.getByRole('heading', { name: 'Norte' }).waitFor();
+await btn(ana, 'Criar').click(); await ana.fill('dialog [name=name]', 'Sul'); await ana.getByLabel('Amarelo').check(); await btn(ana, 'Criar grupo').click(); await ana.getByRole('heading', { name: 'Sul' }).waitFor();
+await btn(ana, 'Marcar a área').first().click(); await tapMap(ana, '#map', [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8]]); await btn(ana, 'Área pronta').click(); await ana.getByText('Área salva.').waitFor();
+let [norte, sul] = (await call(ana, 'state', {})).groups; assert.equal(norte.area.length, 3); assert.equal(sul.color, '#f2c500');
+const zone = (y0, y1) => [[-50, y0], [350, y0], [350, y1], [-50, y1]].map(([x, y]) => { const q = at(x, y); return [q.lat, q.lon]; });
+await call(ana, 'group', { ...norte, area: zone(-50, 80) }); await call(ana, 'group', { ...sul, area: zone(80, 210) });
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText('2 territórios nos grupos.').waitFor(); await ana.locator('#teams').getByRole('button', { name: 'Todos 4' }).waitFor(); await shot(ana, '16-grupos');
+const after = await call(ana, 'state', {}), part = (id) => after.territories.filter((x) => x.group_id === id);
+assert.equal((await call(ana, 'map', {})).blocks.length, before.blocks.length); assert.equal(after.territories.length, 4);
+assert.deepEqual(after.territories.map((x) => x.number).sort(), ['1', '2', '3', '4']);
+const n1 = await call(ana, 'territory', { id: part(norte.id)[0].id }), s1 = part(sul.id)[0]; assert.equal(n1.blocks.filter((x) => x.status === 2 && x.note === 'fica').length, 1); assert.equal(n1.blocks.length + s1.total, 6);
+const who = (await call(ana, 'people', {})).people.find((x) => x.username === 'joao');
+assert.equal((await call(joao, 'state', {})).territories.length, 2);
+await ana.goto(`${URL_}#pessoas`); await ana.getByRole('button', { name: /João Lima/ }).click(); await ana.selectOption('dialog [name=group]', { label: 'Norte' }); await btn(ana, 'Salvar').click(); await ana.getByText('Grupo Norte').waitFor();
+assert.deepEqual((await call(joao, 'state', {})).territories.map((x) => x.group_id).sort(), [norte.id, null].concat(null).sort());
+assert.equal((await call(joao, 'territory', { id: s1.id })).status, 400); assert.equal((await call(joao, 'territory', { id: n1.id })).status, 200);
+const s1b = (await call(ana, 'territory', { id: s1.id })).blocks[0].id; assert.equal((await call(joao, 'mark', { id: s1b, status: 2, date: '2026-01-02' })).status, 400);
+assert.equal((await call(joao, 'divide', {})).status, 403); assert.equal(who.group_id, null);
+await joao.goto(`${URL_}#`); await joao.reload(); await joao.locator('#teams').getByRole('button', { name: /Norte/ }).waitFor(); await joao.locator('#whole .tag').first().waitFor(); await joao.waitForTimeout(500); await shot(joao, '17-pessoa-do-grupo');
+assert.equal(await joao.locator('#teams').getByRole('button', { name: /Sul/ }).count(), 0);
+
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();
 const bia = await device({ colorScheme: 'dark' }); await start(bia, 'Outra Congregação', 'Bia Souza'); await btn(bia, 'Criar').click();
@@ -172,13 +196,15 @@ const other = await call(ana, 'territory', { id: tid });
 for (const [a, b] of [['territory', { id: tid }], ['image', { id: other.imageId }], ['mark', { id: other.blocks[0].id, status: 2, date: '2026-01-01' }], ['remove', { id: tid }], ['save', { id: tid, number: '1', kind: 'map', blocks: [] }], ['save', { number: '9', kind: 'image', imageId: other.imageId, imgW: 9, imgH: 9, blocks: [] }]]) assert.equal((await call(bia, a, b)).status, 400, a);
 await bia.goto(`${URL_}#ajustes`);
 await bia.setInputFiles('#import input', { name: 'c.json', mimeType: 'application/json', buffer: readFileSync(file) }); await btn(bia, 'Trazer').click();
-await bia.getByText('3 de 3 trazidos.').waitFor(); await bia.goto(`${URL_}#`); await bia.getByText('Bairro Novo').waitFor();
+await bia.getByText('4 de 4 trazidos.').waitFor(); await bia.goto(`${URL_}#`); await bia.getByText('Bairro Novo').waitFor();
 await bia.getByText('Centro <b>x</b>').click(); await bia.getByText('João Lima').waitFor(); await bia.locator('.leaflet-image-layer').waitFor(); await shot(bia, '9-copia');
+
+assert.deepEqual((await call(bia, 'state', {})).groups.map((x) => x.name), ['Norte', 'Sul']); assert.equal((await call(bia, 'state', {})).territories.filter((x) => x.group_id).length, 2);
 
 // Apagar tudo só apaga a própria congregação
 await bia.goto(`${URL_}#ajustes`); await btn(bia, 'Apagar a congregação').click(); await bia.fill('[name=confirm]', 'Outra Congregação'); await btn(bia, 'Apagar tudo').click();
 await bia.getByText('Começar uma congregação').waitFor();
-assert.equal((await call(ana, 'state', {})).territories.length, 3);
+assert.equal((await call(ana, 'state', {})).territories.length, 4);
 await btn(ana, 'Baixar cópia').waitFor(); await ana.goto(`${URL_}#menu`); await btn(ana, 'Sair').click(); await btn(ana, 'Entrar').waitFor();
 // Cópia de uma congregação só: depois de criada, ninguém cria outra, e a entrada não pede código
 const ONE = 'http://localhost:8798/';

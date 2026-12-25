@@ -42,9 +42,9 @@ input[type=file]:focus-visible+*{outline:3px solid #d59e29}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;display:flex}
 .bar i{background:var(--green)}.bar b{background:var(--amber)}
 .list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
-.terr{display:grid;gap:10px;align-content:start;text-decoration:none;padding:16px}
+.terr{display:flex;gap:12px;align-items:center;text-decoration:none;padding:10px 12px}.terr div{flex:1}.terr small{display:block}
 .terr .n{background:var(--deep);color:#fff;border-radius:9px;padding:6px 11px;font-weight:bold;min-width:42px;text-align:center;flex:none;max-width:45%;overflow-wrap:anywhere}
-.terr h3{flex:1;overflow-wrap:anywhere}
+.terr h3{font-size:.95rem;overflow-wrap:anywhere}
 .head{display:flex;gap:10px;align-items:center}
 .head h1{flex:1;overflow-wrap:anywhere}
 .back{width:48px;padding:0;flex:none;font-size:1.4rem}
@@ -78,3 +78,7 @@ dialog .stack{gap:14px}
 #tip{min-height:calc(4.5em + 24px)}
 [hidden]{display:none!important}
 .head.wrap{flex-wrap:wrap}.head.wrap h1{flex:1 0 auto}
+.dot{display:inline-block;width:.95em;height:.95em;border-radius:50%;flex:none;vertical-align:-.1em;box-shadow:0 0 0 2px #fff,0 0 0 3px #0005;margin:0 3px}
+.tag.mini span{min-width:22px;padding:1px 5px;border-width:2px;font-size:12px}
+details>.stack{margin-top:14px}summary{cursor:pointer;font-weight:bold;color:var(--ink);padding:10px 0;font-size:1.1rem}
+.colors{border:0;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}.colors legend{font-weight:bold;font-size:.95rem;color:var(--ink)}.colors label{display:flex;align-items:center;gap:8px;min-height:44px}.colors input{width:20px;height:20px;accent-color:var(--teal)}
