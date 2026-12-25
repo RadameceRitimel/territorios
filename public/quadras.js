@@ -108,7 +108,7 @@ export async function fetchStreets(border) {
       if (!res.ok) continue;
       const { elements, remark } = await res.json();
       if (remark && !elements.length) continue;
-      const streets = elements.filter((x) => x.nodes && x.geometry).map((x) => ({ name: x.tags.name || '', width: WIDTH[x.tags.highway] || 8, homes: /residential|living_street/.test(x.tags.highway), nodes: x.nodes, points: x.geometry.map((g) => [g.lat, g.lon]) }));
+      const streets = elements.filter((x) => x.nodes && x.geometry).map((x) => ({ name: (x.tags.name || '').replace(/\s+/g, ' '), width: WIDTH[x.tags.highway] || 8, homes: /residential|living_street/.test(x.tags.highway), nodes: x.nodes, points: x.geometry.map((g) => [g.lat, g.lon]) }));
       streets.places = elements.filter((x) => x.type === 'node').map((x) => ({ name: x.tags.name, at: [x.lat, x.lon] }));
       return streets;
     } catch { /* tenta o próximo servidor */ }
@@ -290,15 +290,16 @@ function streetNames(p, streets, blocks) {
   return [...total].sort((a, b) => b[1] - a[1]).map(([name]) => name);
 }
 
-// Bairro e rua principal. Nenhum nome se repete: quem não tem rua sobrando ganha um número.
+// Bairro e rua principal. Nenhum nome se repete: sem rua, vale só o bairro, e os seguintes viram "parte 2", "parte 3".
 export function nameAll(groups, streets, taken = []) {
   const used = new Set(taken), usedStreets = new Set();
   return groups.map((blocks) => {
     const p = plane(blocks.flatMap((b) => b.shape)), place = placeName(streets.places, blocks);
     const all = streetNames(p, streets, blocks), free = all.filter((name) => !usedStreets.has(name));
     const options = [...free, ...all].map((name) => (place ? `${place}, ${name}` : name));
+    if (place) options.push(place);
     let name = options.find((x) => !used.has(x));
-    for (let n = 1; !name; n += 1) { const x = `${place || 'Território'} ${n}`; if (!used.has(x)) name = x; }
+    for (let n = place ? 2 : 1; !name; n += 1) { const x = place ? `${place}, parte ${n}` : `Sem nome ${n}`; if (!used.has(x)) name = x; }
     const street = all.find((x) => name.endsWith(x));
     if (street) usedStreets.add(street);
     used.add(name);

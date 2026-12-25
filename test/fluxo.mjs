@@ -152,7 +152,7 @@ await btn(ana, 'Congregação').click(); await btn(ana, 'Dividir em territórios
 await ana.getByText('3 territórios, com 30 quadras no total.').waitFor(); await shot(ana, '14-territorios');
 await ana.selectOption('#size', '15'); await ana.getByText('2 territórios, com 30 quadras no total.').waitFor();
 await btn(ana, 'Criar 2 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 2 territórios criados.').waitFor();
-let list = (await call(ana, 'state', {})).territories.filter((x) => x.name.startsWith('Vila Teste')); assert.deepEqual(list.map((x) => x.name), ['Vila Teste 1', 'Vila Teste 2']); assert.deepEqual(list.map((x) => x.total), [15, 15]);
+let list = (await call(ana, 'state', {})).territories.filter((x) => x.name.startsWith('Vila Teste')); assert.deepEqual(list.map((x) => x.name), ['Vila Teste', 'Vila Teste, parte 2']); assert.deepEqual(list.map((x) => x.total), [15, 15]);
 // O mapa da tela inicial mostra todos juntos, e tocar em um abre
 await ana.goto(`${URL_}#`); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '15-mapa-geral');
 await ana.locator('#whole').getByTitle(`Território ${list[1].number}`).click(); await ana.getByRole('heading', { name: `${list[1].number} · ${list[1].name}` }).waitFor(); assert.match(ana.url(), new RegExp(list[1].id));
