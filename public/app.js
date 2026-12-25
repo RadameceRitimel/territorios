@@ -382,7 +382,7 @@ const pages = {
     view.innerHTML = `${header(`${t.number}${t.name ? ` · ${t.name}` : ''}`, '', admin ? `<a class="btn" href="#editar-${t.id}">Editar</a>` : '')}
       <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}${bar(count)}<p class="small">${progress(count)}. ${count.total ? 'Toque em uma quadra para marcar.' : ''}</p>
       <div class="map" id="map"></div></div>
-      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad s${b.status}" data-i="${i}"><span class="st" aria-hidden="true">${['', '½', '✓'][b.status]}</span><b>Quadra ${h(b.label)}</b><small class="muted">${b.status ? `${b.status === 2 ? 'Feita' : 'Em parte'} em ${br(b.worked_on)}${b.updated_by ? ` · ${h(b.updated_by)}` : ''}` : 'Falta fazer'}${b.note ? ` · ${h(b.note)}` : ''}</small></button>`).join('')}</div>
+      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad s${b.status}" data-i="${i}"><span class="st" aria-hidden="true">${['', '½', '✓'][b.status]}</span><b>Quadra ${h(b.label)}</b>${b.status || b.note ? `<small class="muted">${[b.status && `${b.status === 2 ? 'Feita' : 'Em parte'} em ${br(b.worked_on)}`, b.status && h(b.updated_by), h(b.note)].filter(Boolean).join(' · ')}</small>` : ''}</button>`).join('')}</div>
       ${t.notes ? `<div class="card"><h2>Observações do território</h2><p class="pre">${h(t.notes)}</p></div>` : ''}
       <div class="card"><h2>Com quem está</h2>
         <p>${now ? `<b>${h(now.person)}</b>, desde ${br(now.out_on)}` : 'Disponível'}</p>
@@ -392,7 +392,7 @@ const pages = {
     if (admin) {
       if (now) $('#finish').onclick = () => finishDialog(t, count);
       else $('#assign').onclick = () => assignDialog(t);
-      if ($('#clear')) $('#clear').onclick = () => confirmBox({ title: 'Limpar as marcações?', text: 'Todas as quadras voltam para "Falta fazer" e as observações delas são apagadas. Não dá para desfazer.', action: 'Limpar', danger: true, run: async () => { await api('clear', { id: t.id }); render(); } });
+      if ($('#clear')) $('#clear').onclick = () => confirmBox({ title: 'Limpar as marcações?', text: 'Todas as quadras ficam sem marcação, e as observações delas são apagadas. Não dá para desfazer.', action: 'Limpar', danger: true, run: async () => { await api('clear', { id: t.id }); render(); } });
     }
     const map = await buildMap('page', $('#map'), t);
     if (map) { drawBorder(map, t); t.blocks.forEach((b) => drawBlock(map, { ...b, color: teamColor(t.group) }, () => markDialog(t, b))); }
@@ -410,9 +410,9 @@ const pages = {
 
 function markDialog(t, b) {
   let lines = structuredClone(b.strokes);
-  const option = (value, name) => `<label><input type="radio" name="status" value="${value}" ${b.status === value ? 'checked' : ''}>${name}</label>`;
+  const option = (value, name) => `<label><input type="checkbox" name="status" value="${value}" ${b.status === value ? 'checked' : ''}>${name}</label>`;
   openDialog(`<h2>Quadra ${h(b.label)}</h2><form>
-    <fieldset class="pick">${option(2, 'Feita')}${option(1, 'Feita em parte')}${option(0, 'Falta fazer')}</fieldset>
+    <fieldset class="pick">${option(2, 'Feita')}${option(1, 'Feita em parte')}<small class="muted" id="off">Para desmarcar, toque de novo.</small></fieldset>
     <div class="stack" id="part"><p><b>Marque no mapa a parte feita</b><br><small class="muted">Toque em "Desenhar" e passe o dedo sobre o local.</small></p><div class="map small" id="dmap"></div>
       <div class="row fill"><button type="button" class="btn" id="draw">Desenhar</button><button type="button" class="btn" id="undo">Desfazer</button></div></div>
     <label class="f" id="when">Data<input type="date" name="date" value="${b.worked_on || today()}" max="${today()}" required></label>
@@ -422,7 +422,8 @@ function markDialog(t, b) {
   let drawing = false, layer;
   const redraw = () => { layer.clearLayers(); drawStrokes(layer, lines); $('#undo').disabled = !lines.length; };
   const sync = async () => {
-    const status = +form.status.value;
+    const status = +($('[name=status]:checked', form)?.value || 0);
+    $('#off').hidden = !status;
     part.hidden = status !== 1; part.style.display = status === 1 ? '' : 'none';
     $('#when').style.display = status ? '' : 'none';
     if (status !== 1 || layer) return;
@@ -438,10 +439,10 @@ function markDialog(t, b) {
     $('#draw').onclick = () => { drawing = !drawing; setDrawing(drawing); $('#draw').classList.toggle('on', drawing); $('#draw').textContent = drawing ? 'Concluir desenho' : 'Desenhar'; };
     $('#undo').onclick = () => { lines.pop(); redraw(); };
   };
-  $$('[name=status]', form).forEach((r) => { r.onchange = () => sync().catch((e) => { $('.err', form).textContent = e.message; }); });
+  $$('[name=status]', form).forEach((r, _, both) => { r.onchange = () => { both.forEach((x) => { if (x !== r) x.checked = false; }); sync().catch((e) => { $('.err', form).textContent = e.message; }); }; });
   sync();
   onSubmit(form, async (d) => {
-    await api('mark', { id: b.id, status: +d.status, date: d.date, note: d.note, strokes: +d.status === 1 ? lines : [] });
+    await api('mark', { id: b.id, status: +d.status || 0, date: d.date, note: d.note, strokes: +d.status === 1 ? lines : [] });
     dialog.close(); toast('Salvo.'); keepScroll();
   });
 }

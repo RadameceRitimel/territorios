@@ -91,6 +91,12 @@ await ana.waitForTimeout(300); assert.ok(await ana.locator('#dmap path[stroke="#
 await btn(ana, 'Cancelar').click();
 await shot(ana, '5-territorio');
 
+// Tocar de novo na opção desmarca a quadra
+await ana.locator('.quad').nth(1).click(); await ana.getByLabel('Feita em parte').check(); assert.equal(await ana.locator('[name=status]:checked').count(), 1);
+await ana.getByLabel('Feita', { exact: true }).check(); await shot(ana, '5-desmarcar'); await ana.getByLabel('Feita', { exact: true }).uncheck(); assert.ok(await ana.locator('#when').isHidden()); await btn(ana, 'Salvar').click();
+await ana.getByText('0 de 2 quadras feitas, 1 em parte.').first().waitFor(); assert.equal(await ana.getByText('Falta fazer').count(), 0); await shot(ana, '5-sem-marca');
+await ana.locator('.quad').nth(1).click(); await ana.getByLabel('Feita', { exact: true }).check(); await btn(ana, 'Salvar').click(); await ana.getByText('1 de 2 quadras feitas, 1 em parte.').first().waitFor();
+
 // Editar não apaga as marcações
 await ana.getByRole('link', { name: 'Editar' }).click(); await ana.fill('[name=notes]', 'Perto da praça'); await btn(ana, 'Salvar território').click();
 await ana.getByText('Perto da praça').waitFor(); await ana.getByText('Falta a rua de baixo').waitFor();
