@@ -80,8 +80,9 @@ async function imageData(id) {
   return images.get(id);
 }
 
-// Cor pela quantidade de vezes que a quadra foi feita no ano de serviço. Azul: só uma parte.
-const TIMES = ['#ffffff', '#22a84f', '#ffd228', '#ff7a00', '#d92828'], PART = '#67b7dc';
+// Cor pela quantidade de vezes que a quadra foi feita no ano de serviço: tons de roxo, cor que nenhum grupo usa.
+// O mais claro é a quadra feita em parte.
+const TIMES = ['#ffffff', '#b878f3', '#8f35dc', '#5f0fa3', '#2c0052'], PART = '#e3c6fd';
 const markColor = (b) => (b.times ? TIMES[Math.min(4, b.times)] : b.part ? PART : TIMES[0]);
 const timesText = (b) => `${plural(b.times, 'vez', 'vezes')}${b.part ? ' · em parte' : ''}`;
 const legend = (intro) => `<p class="legend small"><b>${intro}</b>${[[TIMES[0], 'Falta'], [PART, 'Em parte'], [TIMES[1], '1 vez'], [TIMES[2], '2 vezes'], [TIMES[3], '3 vezes'], [TIMES[4], '4 vezes ou mais']].map(([c, name]) => `<span>${dot(c)}${name}</span>`).join('')}</p>`;
@@ -192,7 +193,7 @@ function locator(map) {
 function drawBlock(layer, block, onClick) {
   const worked = !!(block.times || block.part), interactive = !!onClick;
   const many = block.shape.length > 2;
-  const area = many ? L.polygon(block.shape, { color: block.color || '#5d7479', weight: 3, fillColor: worked ? markColor(block) : block.color || '#5d7479', fillOpacity: worked ? 0.6 : 0.15, interactive }).addTo(layer) : null;
+  const area = many ? L.polygon(block.shape, { color: block.color || '#5d7479', weight: 3, fillColor: worked ? markColor(block) : block.color || '#5d7479', fillOpacity: worked ? 0.75 : 0.15, interactive }).addTo(layer) : null;
   const at = many ? area.getBounds().getCenter() : block.shape[0];
   const tag = L.marker(at, { interactive, keyboard: interactive, title: interactive ? `Quadra ${block.label}` : '', icon: L.divIcon({ className: 'tag', iconSize: [44, 44], html: `<span ${worked ? `style="border-color:${markColor(block)}"` : ''}>${h(block.label)}</span>` }) }).addTo(layer);
   if (onClick) { area?.on('click', onClick); tag.on('click', onClick); }
@@ -356,7 +357,7 @@ const yearName = () => { const y = +state.year.slice(0, 4); return `${y}/${y + 1
 const progress = (t) => (t.total ? `${t.done} de ${plural(t.total, 'quadra feita', 'quadras feitas')}${t.partial ? `, ${t.partial} em parte` : ''}` : 'Nenhuma quadra no mapa');
 
 // Grupos: cada um tem uma cor. O que não é de nenhum grupo é trabalhado por todos juntos.
-const PALETTE = [['#d93636', 'Vermelho'], ['#2f6fd6', 'Azul'], ['#f2c500', 'Amarelo'], ['#1c1c1c', 'Preto'], ['#e8811a', 'Laranja'], ['#8a4fc7', 'Roxo'], ['#e065a5', 'Rosa'], ['#7a4a26', 'Marrom']];
+const PALETTE = [['#d93636', 'Vermelho'], ['#2f6fd6', 'Azul'], ['#f2c500', 'Amarelo'], ['#1c1c1c', 'Preto'], ['#e8811a', 'Laranja'], ['#e065a5', 'Rosa'], ['#7a4a26', 'Marrom']];
 const COMMON = '#35a853';
 const team = (id) => state.groups?.find((g) => g.id === id);
 const teamColor = (id) => (state.groups?.length ? team(id)?.color || COMMON : null);
@@ -399,7 +400,7 @@ async function wholeMap(all, blocks, border) {
       const open = () => (t ? go(`territorio-${t.id}`) : toast(`Este é do ${teamName(spot.group).replace(/^G/, 'g')}.`));
       // No mesmo grupo a cor é uma só: o tom alterna para separar um território do vizinho.
       const style = { color, weight: lit ? 2 : 1, opacity: lit ? 1 : 0.5, fillOpacity: (!lit ? 0.12 : state.groups?.length && i % 2 && !byWork ? 0.72 : 0.45) * strength };
-      const look = (n) => (byWork ? { ...style, weight: 1, fillColor: markColor(spot.marks[n]), fillOpacity: Math.min(1, (lit ? 0.62 : 0.12) * strength) } : style);
+      const look = (n) => (byWork ? { ...style, weight: 1, fillColor: markColor(spot.marks[n]), fillOpacity: Math.min(1, (!lit ? 0.12 : spot.marks[n].times || spot.marks[n].part ? 0.85 : 0.55) * strength) } : style);
       spot.shapes.forEach((s, n) => (s.length > 2 ? L.polygon(s, look(n)) : L.circleMarker(s[0], { ...look(n), radius: 9 })).on('click', open).addTo(layer));
       if (!lit) return;
       const centers = spot.shapes.map((s) => L.latLngBounds(s).getCenter()), avg = L.latLng(centers.reduce((n, c) => n + c.lat, 0) / centers.length, centers.reduce((n, c) => n + c.lng, 0) / centers.length);
@@ -482,7 +483,7 @@ const pages = {
       <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}<div class="between row total"><p class="small">${progress(count)}${count.total ? ` · faltam ${count.total - count.done}` : ''}.<br><span class="muted">Ano de serviço ${yearName()}</span></p><strong class="big">${percent(count)}%</strong></div>${bar(count)}
       ${count.total ? `<p class="small">Toque em uma quadra para registrar.</p>${legend('Cor de cada quadra neste ano de serviço:')}` : ''}
       <div class="map" id="map"></div></div>
-      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
+      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}${b.times > 1 ? ';color:#fff' : ''}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
       ${t.notes ? `<div class="card"><h2>Observações do território</h2><p class="pre">${h(t.notes)}</p></div>` : ''}
       <div class="card"><h2>Com quem está</h2>
         <p>${now ? `<b>${h(now.person)}</b>, desde ${br(now.out_on)}<br><small class="muted">Desde a entrega: ${doneSince(t.blocks, now.out_on)} de ${plural(count.total, 'quadra feita', 'quadras feitas')}</small>` : 'Disponível'}</p>
@@ -759,7 +760,7 @@ function pickArea(areas, title, use) {
   // Espera a janela terminar de fechar, porque a escolha pode abrir outra.
   $$('[data-i]', dialog).forEach((b) => { b.onclick = () => { dialog.addEventListener('close', () => setTimeout(() => use(areas[b.dataset.i])), { once: true }); dialog.close(); }; });
 }
-const GROUPS = ['#e4572e', '#2e86ab', '#8f5bd1', '#e0a100', '#1f9d6b', '#d6458b', '#3f5fd0', '#7a8b1f'];
+const GROUPS = ['#e4572e', '#2e86ab', '#7a4a26', '#e0a100', '#1f9d6b', '#d6458b', '#3f5fd0', '#7a8b1f'];
 
 const adminPages = {
   // Da borda da congregação para vários territórios de uma vez.
@@ -1208,7 +1209,7 @@ async function splitByGroup(blocks, border, marked, target, fill) {
 function groupDialog(g) {
   const used = new Set(state.groups.map((x) => x.color)), first = g?.color || PALETTE.find(([c]) => !used.has(c))?.[0];
   openDialog(`<h2>${g ? h(g.name) : 'Criar grupo'}</h2><form><label class="f">Nome<input name="name" required maxlength="40" value="${h(g?.name)}" autocomplete="off"></label>
-    <fieldset class="colors"><legend>Cor</legend>${PALETTE.map(([c, name]) => `<label><input type="radio" name="color" value="${c}" ${c === first ? 'checked' : ''} required>${dot(c)}${name}</label>`).join('')}</fieldset>
+    <fieldset class="colors"><legend>Cor</legend>${(g && !PALETTE.some(([c]) => c === g.color) ? [[g.color, 'Cor atual'], ...PALETTE] : PALETTE).map(([c, name]) => `<label><input type="radio" name="color" value="${c}" ${c === first ? 'checked' : ''} required>${dot(c)}${name}</label>`).join('')}</fieldset>
     <p class="err"></p><div class="row fill"><button type="button" class="btn" data-close>Cancelar</button><button class="btn main">${g ? 'Salvar' : 'Criar grupo'}</button></div></form>${g ? '<button class="btn bad" id="gone">Excluir grupo</button>' : ''}`);
   onSubmit($('form', dialog), async (d) => { await api('group', { id: g?.id, area: g?.area, ...d }); dialog.close(); render(); });
   if (g) $('#gone').onclick = () => confirmBox({ title: `Excluir o grupo ${g.name}?`, text: 'Os territórios dele passam para o campo em conjunto, e as pessoas ficam sem grupo.', action: 'Excluir', danger: true, run: async () => { await api('remove-group', { id: g.id }); render(); } });
