@@ -84,7 +84,7 @@ async function imageData(id) {
 const TIMES = ['#ffffff', '#22a84f', '#ffd228', '#ff7a00', '#d92828'], PART = '#67b7dc';
 const markColor = (b) => (b.times ? TIMES[Math.min(4, b.times)] : b.part ? PART : TIMES[0]);
 const timesText = (b) => `${plural(b.times, 'vez', 'vezes')}${b.part ? ' · em parte' : ''}`;
-const legend = () => `<p class="legend small">${[[TIMES[0], 'Falta'], [PART, 'Em parte'], [TIMES[1], '1 vez'], [TIMES[2], '2'], [TIMES[3], '3'], [TIMES[4], '4 ou mais']].map(([c, name]) => `<span>${dot(c)}${name}</span>`).join('')}</p>`;
+const legend = (intro) => `<p class="legend small"><b>${intro}</b>${[[TIMES[0], 'Falta'], [PART, 'Em parte'], [TIMES[1], '1 vez'], [TIMES[2], '2 vezes'], [TIMES[3], '3 vezes'], [TIMES[4], '4 vezes ou mais']].map(([c, name]) => `<span>${dot(c)}${name}</span>`).join('')}</p>`;
 
 // Foto e mapa da cidade usam o mesmo componente. Na foto, a largura vale sempre 1000.
 async function buildMap(slot, el, t, image) {
@@ -113,6 +113,7 @@ async function buildMap(slot, el, t, image) {
     if (pts.length > 1) home = L.latLngBounds(pts).pad(0.15);
   }
   maps[slot] = map;
+  if (TOUCH) calm(map);
   if (t.kind === 'map' && slot === 'page') locator(map);
   map.zoomControl.setPosition('bottomright');
   if (home) map.fitBounds(home, { maxZoom: t.kind === 'map' ? 18 : 4 });
@@ -120,6 +121,45 @@ async function buildMap(slot, el, t, image) {
   else if (t.blocks.length) map.setView(t.blocks[0].shape[0], 17);
   else map.setView([-14.2, -51.9], 4);
   return map;
+}
+
+// No celular, um dedo em cima do mapa rola a página, como no resto da tela. O mapa se move com dois dedos,
+// ou com um só quando está em tela cheia.
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+function calm(map) {
+  const el = map.getContainer();
+  let from = null, timer;
+  map.dragging.disable();
+  const tip = L.DomUtil.create('div', 'two', el); tip.textContent = 'Use dois dedos para mover o mapa';
+  el.addEventListener('touchstart', (e) => { from = e.touches.length === 1 ? e.touches[0] : null; if (!from) tip.classList.remove('on'); }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (!from || map.dragging.enabled() || el.hasAttribute('data-drawing') || e.target.closest('.leaflet-marker-draggable') || Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) < 25) return;
+    from = null; tip.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => tip.classList.remove('on'), 1300);
+  }, { passive: true });
+}
+
+// Botão de tela cheia: ali o mapa ocupa tudo e se move com um dedo.
+function expander(map) {
+  const control = L.control({ position: 'topleft' }), el = map.getContainer();
+  control.onAdd = () => {
+    const b = L.DomUtil.create('button', 'btn locate'); b.type = 'button';
+    L.DomEvent.disableClickPropagation(b);
+    const set = (on) => {
+      const center = map.getCenter();
+      el.classList.toggle('full', on); document.body.classList.toggle('still', on);
+      b.title = on ? 'Sair da tela cheia' : 'Tela cheia'; b.setAttribute('aria-label', b.title);
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="${on ? 'M6 6l12 12M18 6L6 18' : 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'}"/></svg>`;
+      if (TOUCH) map.dragging[on ? 'enable' : 'disable']();
+      map.invalidateSize({ animate: false }); map.setView(center, map.getZoom(), { animate: false });
+    };
+    b.onclick = () => set(!el.classList.contains('full'));
+    L.DomEvent.on(document, 'keydown', leave = (e) => { if (e.key === 'Escape' && !dialog.open && el.classList.contains('full')) set(false); });
+    b.title = 'Tela cheia'; map.whenReady(() => set(false));
+    return b;
+  };
+  let leave;
+  control.addTo(map);
+  map.on('unload', () => { L.DomEvent.off(document, 'keydown', leave); document.body.classList.remove('still'); });
 }
 
 // Botão que mostra e acompanha a posição da pessoa no mapa.
@@ -188,7 +228,7 @@ function freehand(map, onStroke) {
   el.addEventListener('pointercancel', end);
   return (on) => {
     active = on; el.toggleAttribute('data-drawing', on);
-    for (const handler of ['dragging', 'doubleClickZoom', 'touchZoom', 'boxZoom']) map[handler]?.[on ? 'disable' : 'enable']();
+    for (const handler of ['dragging', 'doubleClickZoom', 'touchZoom', 'boxZoom']) if (on || handler !== 'dragging' || !TOUCH) map[handler]?.[on ? 'disable' : 'enable']();
   };
 }
 
@@ -329,6 +369,7 @@ async function wholeMap(all, blocks, border) {
   const spots = new Map();
   blocks.forEach(([id, shape, group, , times, part]) => { if (!spots.has(id)) spots.set(id, { id, group, shapes: [], marks: [] }); spots.get(id).shapes.push(shape); spots.get(id).marks.push({ times, part }); });
   const map = await buildMap('page', $('#map'), { kind: 'map', view: { border }, blocks: blocks.map(([, shape]) => ({ shape })) });
+  expander(map);
   const everything = L.latLngBounds([...blocks.flatMap(([, shape]) => shape), ...(border || [])]), mid = (i) => blocks.map(([, s]) => s[0][i]).sort((a, b) => a - b)[blocks.length >> 1];
   // Começa nos grupos ou, sem eles, perto da maior parte dos territórios; os sítios distantes deixariam a cidade minúscula.
   const center = L.latLng(mid(0), mid(1)), grouped = blocks.filter(([, , group]) => group).map(([, s]) => s);
@@ -392,7 +433,7 @@ const pages = {
       ${groups.length && !lead && !own ? '<p class="note">Você ainda não está em um grupo. Peça ao administrador para colocar.</p>' : ''}
       ${keys.length ? `<div class="row" id="teams">${keys.map((k) => `<button class="btn" data-g="${k}">${k === 'all' ? 'Todos' : `${dot(teamColor(k))}${h(k === 'common' ? 'Campo em conjunto' : team(k).name)}`} <small>${size(k)}</small></button>`).join('')}</div>` : ''}
       <section class="card cover" aria-live="polite"></section>
-      ${mapped ? `<section class="stack" id="whole"><div class="row" id="paint"><button class="btn" data-w="">${groups.length ? 'Ver os grupos' : 'Ver os territórios'}</button><button class="btn" data-w="1">Ver o que foi feito</button><label class="range small">Cor<input type="range" min="30" max="160" value="${strength * 100}" aria-label="Força das cores"></label></div><div id="legend" hidden>${legend()}</div><div class="map" id="map"></div><div class="head"><p class="small muted" style="flex:1">Toque em um território para abrir.<span id="hue">${groups.length ? ' Cada cor é um grupo, e o verde é o campo em conjunto.' : ' Cada cor é um território.'}</span><span id="limit" hidden> A linha amarela é o limite da congregação.</span></p><button class="btn" id="fit">Ver tudo</button></div></section>` : ''}
+      ${mapped ? `<section class="stack" id="whole"><div class="row" id="paint"><button class="btn" data-w="">${groups.length ? 'Ver os grupos' : 'Ver os territórios'}</button><button class="btn" data-w="1">Ver quantas vezes foi feita</button><label class="range small">Cor<input type="range" min="30" max="160" value="${strength * 100}" aria-label="Força das cores"></label></div>${legend('<span id="intro"></span>')}<div class="map" id="map"></div><div class="head"><p class="small muted" style="flex:1">Toque em um território para abrir.<span id="hue">${groups.length ? ' Cada cor é um grupo, e o verde é o campo em conjunto.' : ' Cada cor é um território.'}</span><span id="limit" hidden> A linha amarela é o limite da congregação.</span></p><button class="btn" id="fit">Ver tudo</button></div></section>` : ''}
       <details id="all"><summary>Lista dos territórios</summary><div class="stack"><input type="search" id="q" placeholder="Procurar número, nome ou pessoa" aria-label="Procurar" value="${h(query)}">
       <div class="row" id="filters">${FILTERS.map(([k, name]) => `<button class="btn" data-k="${k}">${name}</button>`).join('')}</div><div class="list"></div></div></details>`;
     let whole = null;
@@ -403,7 +444,7 @@ const pages = {
       shown.forEach((t) => { for (const k in sum) sum[k] += t[k]; });
       $('.cover', view).innerHTML = `<div class="between row"><h2 class="name">${!chosen || chosen === 'all' ? 'Cobertura da congregação' : h(chosen === 'common' ? 'Campo em conjunto' : teamName(chosen))}</h2><strong class="big">${percent(sum)}%</strong></div>${bar(sum)}<p class="small">${sum.done} de ${plural(sum.total, 'quadra feita', 'quadras feitas')}${sum.partial ? `, ${sum.partial} em parte` : ''} · faltam ${sum.total - sum.done} <span class="muted">(ano de serviço ${yearName()})</span></p>`;
       $$('#paint button').forEach((b) => { const on = !!b.dataset.w === byWork; b.classList.toggle('dark', on); b.setAttribute('aria-pressed', on); });
-      if (mapped) { $('#legend').hidden = !byWork; $('#hue').hidden = byWork; }
+      if (mapped) { $('#intro').textContent = byWork ? 'Cor de cada quadra neste ano de serviço:' : 'Em "Ver quantas vezes foi feita", a cor de cada quadra quer dizer:'; $('#hue').hidden = byWork; }
       const found = shown.filter((t) => (!filter || (filter === 'out') === !!t.person) && plain(`${t.number} ${t.name} ${t.person || ''}`).includes(plain(query)));
       $('.list', view).innerHTML = found.map((t) => `<a class="card terr" href="#territorio-${t.id}"><span class="n" ${groups.length ? `style="box-shadow:inset 0 0 0 3px ${teamColor(t.group_id)}"` : ''}>${h(t.number)}</span><div><h3>${h(t.name)}</h3><small>${t.total ? `${percent(t)}% · ` : ''}${progress(t)}</small>
         <small class="muted">${t.person ? `Com ${h(t.person)} desde ${br(t.out_on)}` : t.closed_on ? `Disponível. Devolvido em ${br(t.closed_on)}` : 'Disponível'}</small></div></a>`).join('') || '<p class="muted">Nada encontrado.</p>';
@@ -439,7 +480,7 @@ const pages = {
     const last = (b) => { const x = b.records[0]; return x ? `<small class="muted">${b.times > 1 ? `${b.times} vezes · ` : ''}${x.status === 2 ? 'Feita' : 'Em parte'} em ${br(x.worked_on)} · ${h(x.person)}${x.note ? ` · ${h(x.note)}` : ''}</small>` : ''; };
     view.innerHTML = `${header(`${t.number}${t.name ? ` · ${t.name}` : ''}`, '', admin ? `<a class="btn" href="#editar-${t.id}">Editar</a>` : '')}
       <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}<div class="between row total"><p class="small">${progress(count)}${count.total ? ` · faltam ${count.total - count.done}` : ''}.<br><span class="muted">Ano de serviço ${yearName()}</span></p><strong class="big">${percent(count)}%</strong></div>${bar(count)}
-      ${count.total ? `<p class="small">Toque em uma quadra para registrar.</p>${legend()}` : ''}
+      ${count.total ? `<p class="small">Toque em uma quadra para registrar.</p>${legend('Cor de cada quadra neste ano de serviço:')}` : ''}
       <div class="map" id="map"></div></div>
       <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
       ${t.notes ? `<div class="card"><h2>Observações do território</h2><p class="pre">${h(t.notes)}</p></div>` : ''}
@@ -454,7 +495,7 @@ const pages = {
       $('#plan').onclick = () => planDialog(null, t);
     }
     const map = await buildMap('page', $('#map'), t);
-    if (map) { drawBorder(map, t); t.blocks.forEach((b) => drawBlock(map, { ...b, color: teamColor(t.group) }, () => markDialog(t, b))); }
+    if (map) { expander(map); drawBorder(map, t); t.blocks.forEach((b) => drawBlock(map, { ...b, color: teamColor(t.group) }, () => markDialog(t, b))); }
   },
 
   async historico(_, current) {
@@ -501,8 +542,20 @@ const recordLine = (x, before = '') => `<span>${before}${x.status === 2 ? 'Feita
 
 // Toque na quadra: registra mais uma vez e mostra o que já foi feito nela.
 function markDialog(t, b) {
-  recordDialog(t, b, null, b.records.length ? `<h3>Histórico da quadra</h3>${b.records.map((x, i) => `<div class="record"><div>${recordLine(x)}</div>${x.own ? `<button type="button" class="btn" data-fix="${i}">Corrigir</button>` : ''}</div>`).join('')}` : '');
+  recordDialog(t, b, null, b.records.length ? `<h3>Histórico da quadra</h3>${b.records.map((x, i) => `<div class="record"><div>${recordLine(x)}</div>${x.strokes.length ? `<button type="button" class="btn" data-see="${i}">Ver desenho</button>` : ''}${x.own ? `<button type="button" class="btn" data-fix="${i}">Corrigir</button>` : ''}</div>`).join('')}` : '');
   $$('[data-fix]', dialog).forEach((x) => { x.onclick = () => recordDialog(t, b, b.records[x.dataset.fix]); });
+  $$('[data-see]', dialog).forEach((x) => { x.onclick = () => sketchDialog(t, b, b.records[x.dataset.see]); });
+}
+
+// O desenho da parte feita, só para olhar.
+async function sketchDialog(t, b, x) {
+  dropMap('dialog');
+  openDialog(`<h2>Quadra ${h(b.label)}</h2><div>${recordLine(x)}</div><div class="map small" id="dmap"></div><p class="muted small">Em vermelho, a parte feita.</p><button class="btn" id="back">Voltar</button>`);
+  $('#back').onclick = () => { dropMap('dialog'); markDialog(t, b); };
+  try {
+    const map = await buildMap('dialog', $('#dmap'), { ...t, blocks: [b] });
+    if (map) drawBlock(map, { label: b.label, shape: b.shape, strokes: x.strokes });
+  } catch (e) { toast(e.message); }
 }
 
 // Um registro: quem fez, quando e se foi a quadra toda. Sem "old", é um registro novo.

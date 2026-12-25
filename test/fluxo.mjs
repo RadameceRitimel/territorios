@@ -138,7 +138,7 @@ await btn(ana, 'Designar território').click(); await ana.selectOption('[name=te
 await btn(ana, 'Descer').first().click(); await ana.locator('.plan').first().getByText('Quadra 1').waitFor();
 await btn(ana, 'Designar território').click(); await ana.selectOption('[name=lane]', 'zoom'); await ana.fill('[name=note]', 'Cartas na sala 2'); await btn(ana, 'Designar').click(); await ana.getByText('Cartas na sala 2').waitFor(); await shot(ana, '6-programacao');
 await joao.goto(`${URL_}#programacao`); await joao.getByText('Cartas na sala 2').waitFor(); assert.equal(await btn(joao, 'Tirar').count(), 0);
-await joao.locator('.plan a').first().click(); await joao.locator('.quad').first().click(); await joao.getByText('Quem fez: João Lima').waitFor(); assert.equal(await joao.locator('[name=person]').count() + await btn(joao, 'Corrigir').count(), 0); await btn(joao, 'Salvar').click(); await joao.getByText('2 de 2 quadras feitas · faltam 0.').waitFor(); await joao.locator('.quad').first().click(); assert.equal(await btn(joao, 'Corrigir').count(), 1); await btn(joao, 'Cancelar').click();
+await joao.locator('.plan a').first().click(); await joao.locator('.quad').first().click(); await joao.getByText('Quem fez: João Lima').waitFor(); await joao.getByText('Falta a rua de baixo').last().waitFor(); await btn(joao, 'Ver desenho').click(); await joao.locator('#dmap path[stroke="#e02020"]').waitFor(); await shot(joao, '20-desenho'); await btn(joao, 'Voltar').click(); await shot(joao, '21-historico-quadra'); assert.equal(await joao.locator('[name=person]').count() + await btn(joao, 'Corrigir').count(), 0); await btn(joao, 'Salvar').click(); await joao.getByText('2 de 2 quadras feitas · faltam 0.').waitFor(); await joao.locator('.quad').first().click(); assert.equal(await btn(joao, 'Corrigir').count(), 1); await btn(joao, 'Cancelar').click();
 const anaRecord = (await call(joao, 'territory', { id: tid })).blocks[1].records[0]; assert.equal((await call(joao, 'unmark', { id: anaRecord.id })).status, 400); assert.equal((await call(joao, 'mark', { id: anaRecord.id, status: 2, date: '2026-01-01' })).status, 400);
 await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#programacao`); await ana.getByText('✓ Concluído. Feita').waitFor(); await btn(ana, 'Tirar').first().click(); await ana.waitForFunction(() => document.querySelectorAll('.plan').length === 2);
 // Data especial que já passou some para quem não cuida da programação
@@ -213,10 +213,31 @@ assert.deepEqual((await call(joao, 'state', {})).territories.map((x) => x.group_
 assert.equal((await call(joao, 'territory', { id: s1.id })).status, 400); assert.equal((await call(joao, 'territory', { id: n1.id })).status, 200);
 const s1b = (await call(ana, 'territory', { id: s1.id })).blocks[0].id; assert.equal((await call(joao, 'mark', { block: s1b, status: 2, date: '2026-01-02' })).status, 400);
 assert.equal((await call(joao, 'divide', {})).status, 403); assert.equal(who.group_id, null);
-await joao.goto(`${URL_}#`); await joao.reload(); await joao.locator('#teams').getByRole('button', { name: /Norte/ }).waitFor(); await joao.locator('#whole .tag').first().waitFor(); await joao.waitForTimeout(500); await shot(joao, '17-pessoa-do-grupo');
+await joao.goto(`${URL_}#`); await joao.reload(); await joao.locator('#teams').getByRole('button', { name: /Norte/ }).waitFor(); await joao.locator('#whole .tag').first().waitFor(); await joao.getByText('4 vezes ou mais').waitFor(); await joao.waitForTimeout(500);
+// No celular, o dedo em cima do mapa rola a página; em tela cheia, move o mapa
+{
+  const phone = await device({ isMobile: true }); await phone.context().addCookies(await joao.context().cookies());
+  await phone.goto(URL_); await phone.locator('#whole .tag').first().waitFor(); await phone.locator('#map').scrollIntoViewIfNeeded();
+  const cdp = await phone.context().newCDPSession(phone), pane = () => phone.locator('#map .leaflet-map-pane').getAttribute('style'), top = () => phone.evaluate(() => scrollY);
+  const swipe = async (dy) => {
+    const b = await phone.locator('#map').boundingBox(), y0 = Math.min(b.y + b.height * 0.6, 700), x = b.x + b.width / 2, touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await touch('touchStart', y0); for (let i = 1; i <= 10; i++) await touch('touchMove', y0 + (dy * i) / 10); await touch('touchEnd');
+  };
+  let at = await top(), look = await pane(); await swipe(150); await shot(phone, '22-dois-dedos'); assert.notEqual(await top(), at); assert.equal(await pane(), look);
+  await btn(phone, 'Tela cheia').click(); await phone.waitForTimeout(300); at = await top(); look = await pane(); await swipe(-150); await phone.waitForTimeout(400); assert.equal(await top(), at); assert.notEqual(await pane(), look); await shot(phone, '23-tela-cheia');
+  assert.deepEqual(await phone.locator('#map').boundingBox(), { x: 0, y: 0, width: 390, height: 844 });
+  await btn(phone, 'Sair da tela cheia').click(); await phone.waitForTimeout(200); assert.equal(await phone.locator('.map.full').count(), 0); 
+  // Desenhar com o dedo continua funcionando e não rola a tela
+  await phone.locator('#map .tag').first().tap(); await phone.waitForURL(/#territorio/); await phone.getByRole('button', { name: /^.{0,4}Quadra 2/ }).tap(); await phone.getByLabel('Feita em parte').check(); await btn(phone, 'Desenhar').click();
+  await phone.locator('#dmap').scrollIntoViewIfNeeded(); await phone.waitForTimeout(400);
+  { const b = await phone.locator('#dmap').boundingBox(), x = b.x + b.width / 2, y = b.y + b.height * 0.3, touch = (type, dy) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dy / 2, y: y + dy }] });
+    await touch('touchStart', 0); for (let i = 1; i <= 8; i++) await touch('touchMove', i * 10); await touch('touchEnd');
+    await phone.locator('#dmap path[stroke="#e02020"]').waitFor(); assert.deepEqual(await phone.locator('#dmap').boundingBox(), b); await shot(phone, '24-desenho-celular'); }
+  await phone.context().close();
+} await shot(joao, '17-pessoa-do-grupo');
 assert.equal(await joao.locator('#teams').getByRole('button', { name: /Sul/ }).count(), 0);
 // Preencher: a sobra dentro das áreas vira quadra, e o que já existia continua com as marcações
-await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText(/territórios? nos grupos/).waitFor(); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '18-preenchido'); await btn(ana, 'Ver o que foi feito').click(); await ana.waitForTimeout(200); assert.ok(await ana.locator('#whole path[fill="#22a84f"]').count()); await shot(ana, '19-feito'); await btn(ana, 'Ver os grupos').click();
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText(/territórios? nos grupos/).waitFor(); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '18-preenchido'); await btn(ana, 'Ver quantas vezes foi feita').click(); await ana.waitForTimeout(200); assert.ok(await ana.locator('#whole path[fill="#22a84f"]').count()); await shot(ana, '19-feito'); await btn(ana, 'Ver os grupos').click();
 const full = await call(ana, 'map', {}); assert.ok(full.blocks.length > before.blocks.length); for (const x of before.blocks) assert.ok(full.blocks.some((y) => y[3] === x[3]));
 assert.equal((await Promise.all((await call(ana, 'state', {})).territories.map((x) => call(ana, 'territory', { id: x.id })))).flatMap((x) => x.blocks).filter((x) => x.records[0]?.note === 'fica').length, 1);
 

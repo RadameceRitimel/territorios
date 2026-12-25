@@ -45,6 +45,7 @@ Se a congregação trabalha por grupos, abra **Menu > Grupos**:
 - Cada vez que uma quadra é trabalhada vira um registro, com quem fez, a data e, se foi só uma parte, o desenho no mapa. As cores mostram quantas vezes ela foi feita no ano de serviço (setembro a agosto).
 - A tela inicial mostra a porcentagem feita; **Menu** tem o histórico e os territórios menos trabalhados.
 - Em **Programação de campo** ficam as saídas, com horário, local e dirigente. O servo de territórios designa um território ou uma quadra para cada saída e acompanha o que já foi feito.
+- No celular, um dedo rola a página e dois movem o mapa. No botão de tela cheia, um dedo basta.
 
 Tipos de acesso, em **Menu > Pessoas e acessos**:
 
