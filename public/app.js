@@ -105,6 +105,7 @@ async function buildMap(slot, el, t, image) {
     if (pts.length > 1) home = L.latLngBounds(pts).pad(0.15);
   }
   maps[slot] = map;
+  map.zoomControl.setPosition('bottomright');
   if (home) map.fitBounds(home, { maxZoom: t.kind === 'map' ? 18 : 4 });
   else if (t.view) map.setView(t.view.center, t.view.zoom);
   else if (t.blocks.length) map.setView(t.blocks[0].shape[0], 17);
@@ -427,17 +428,22 @@ const adminPages = {
       layer.clearLayers();
       t.blocks.forEach((b) => drawBlock(layer, { ...b, strokes: [] }));
       if (drawing) {
-        L.polyline(drawing, { color: '#c62f2f', weight: 4, interactive: false }).addTo(layer);
-        drawing.forEach((p) => L.circleMarker(p, { radius: 7, color: '#c62f2f', fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(layer));
+        L.polygon(drawing, { color: '#c62f2f', weight: 4, fillOpacity: 0.2, interactive: false }).addTo(layer);
+        drawing.forEach((p, i) => L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'tag corner', iconSize: [30, 30], html: `<span>${i + 1}</span>` }) }).addTo(layer));
       }
       map.getContainer().style.cursor = drawing || placing ? 'crosshair' : '';
     };
     const controls = () => {
-      $('#tip').textContent = drawing ? 'Toque em cada canto da quadra, na ordem. Depois toque em "Fechar quadra".'
-        : placing ? 'Toque no mapa, no lugar da quadra.' : t.blocks.length ? 'Confira os números abaixo. Dá para mudar ou apagar.' : 'Aproxime o mapa e toque em "Desenhar quadra".';
-      tools.innerHTML = drawing ? `<button type="button" class="btn main" data-t="close" ${drawing.length < 3 ? 'disabled' : ''}>Fechar quadra</button><button type="button" class="btn" data-t="undo" ${drawing.length ? '' : 'disabled'}>Desfazer</button><button type="button" class="btn" data-t="cancel">Cancelar</button>`
-        : placing ? '<button type="button" class="btn" data-t="cancel">Cancelar</button>'
-          : '<button type="button" class="btn dark" data-t="area">Desenhar quadra</button><button type="button" class="btn" data-t="point">Marcar só um ponto</button>';
+      const n = drawing?.length;
+      $('#tip').textContent = !drawing ? (placing ? 'Toque no mapa, no lugar da quadra.'
+        : t.blocks.length ? `${plural(t.blocks.length, 'quadra pronta', 'quadras prontas')}. Desenhe a próxima ou salve o território.`
+          : 'Quadra é cada quarteirão do mapa. Aproxime o mapa e toque em "Desenhar quadra".')
+        : n === 0 ? 'Toque no mapa, no primeiro canto do quarteirão.'
+          : n < 3 ? `Canto ${n} marcado. Agora toque no próximo canto.`
+            : `${n} cantos marcados. Falta algum? Toque nele. Se já deu a volta, toque em "Quadra pronta".`;
+      tools.innerHTML = drawing ? `<button type="button" class="btn main" data-t="close" ${n < 3 ? 'disabled' : ''}>Quadra pronta</button><button type="button" class="btn" data-t="undo" ${n ? '' : 'disabled'}>Apagar último canto</button><button type="button" class="btn plain" data-t="cancel">Desistir desta quadra</button>`
+        : placing ? '<button type="button" class="btn" data-t="cancel">Desistir</button>'
+          : `<button type="button" class="btn dark" data-t="area">${t.blocks.length ? 'Desenhar outra quadra' : 'Desenhar quadra'}</button><button type="button" class="btn" data-t="point">Marcar só um ponto</button>`;
     };
     const rows = () => {
       $('#rows').innerHTML = t.blocks.map((b, i) => `<div class="edit-quad"><input data-i="${i}" aria-label="Número da quadra" maxlength="20" value="${h(b.label)}"><button type="button" class="btn bad" data-x="${i}">Apagar</button></div>`).join('');
@@ -456,7 +462,11 @@ const adminPages = {
       layer = L.layerGroup().addTo(map); drawing = null; placing = false;
       map.on('click', (e) => {
         if (placing) add([e.latlng]);
-        else if (drawing) { if (drawing.length < 200) drawing.push(e.latlng); } else return;
+        else if (drawing) {
+          // Tocar de novo no primeiro canto também fecha a quadra.
+          if (drawing.length > 2 && map.latLngToContainerPoint(drawing[0]).distanceTo(e.containerPoint) < 22) add(drawing);
+          else if (drawing.length < 200) drawing.push(e.latlng);
+        } else return;
         update();
       });
       rows(); update();
@@ -512,7 +522,9 @@ const adminPages = {
 
     onSubmit(form, async (d) => {
       if (!t.kind) throw new Error('Escolha o mapa: foto do cartão ou satélite.');
-      if (drawing?.length || placing) throw new Error('Termine ou cancele a quadra que você está desenhando.');
+      // Quadra ainda aberta: com três cantos ou mais ela entra; com menos, não há o que guardar.
+      if (drawing?.length > 2) add(drawing);
+      drawing = null; placing = false; update();
       if (image && !t.imageId) { t.imageId = (await api('upload', { data: image.data })).id; images.set(t.imageId, image.data); }
       const c = t.kind === 'map' && map.getCenter();
       const saved = await api('save', { id, number: d.number, name: d.name, notes: d.notes, kind: t.kind, imageId: t.imageId, imgW: t.imgW, imgH: t.imgH, view: c ? { center: [c.lat, c.lng], zoom: map.getZoom() } : null, blocks: t.blocks.map(({ id: block, label, shape }) => ({ id: block, label, shape })) });

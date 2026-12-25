@@ -54,7 +54,7 @@ await ana.setInputFiles('#photo input', await photo(ana));
 await btn(ana, 'Desenhar quadra').click();
 await tapMap(ana, '#map', [[0.1, 0.3], [0.32, 0.3], [0.32, 0.48], [0.1, 0.48]]);
 await shot(ana, '2-desenhando');
-await btn(ana, 'Fechar quadra').click();
+await btn(ana, 'Quadra pronta').click();
 await btn(ana, 'Marcar só um ponto').click();
 await tapMap(ana, '#map', [[0.55, 0.4]]);
 assert.equal(await ana.locator('.edit-quad').count(), 2);
@@ -114,8 +114,12 @@ await ana.getByText('1 de 2', { exact: true }).waitFor(); await ana.getByText('0
 // Território por satélite
 await ana.goto(`${URL_}#editar`); await ana.fill('[name=name]', 'Bairro Novo'); await btn(ana, 'Usar mapa de satélite').click();
 await ana.fill('#place', 'Minha cidade'); await btn(ana, 'Procurar').click(); await ana.waitForTimeout(500);
-await btn(ana, 'Desenhar quadra').click(); await tapMap(ana, '#map', [[0.3, 0.3], [0.7, 0.35], [0.6, 0.7]]); await btn(ana, 'Fechar quadra').click();
-await btn(ana, 'Salvar território').click(); await ana.getByRole('heading', { name: '2 · Bairro Novo' }).waitFor();
+await btn(ana, 'Desenhar quadra').click(); await tapMap(ana, '#map', [[0.3, 0.3], [0.7, 0.35], [0.6, 0.7]]);
+// Salvar com a quadra ainda aberta guarda a quadra, sem travar
+await btn(ana, 'Salvar território').click(); await ana.getByRole('heading', { name: '2 · Bairro Novo' }).waitFor(); assert.equal(await ana.locator('.quad').count(), 1);
+// Tocar no primeiro canto fecha a quadra
+await ana.getByRole('link', { name: 'Editar' }).click(); await btn(ana, 'Desenhar outra quadra').click(); await tapMap(ana, '#map', [[0.2, 0.75], [0.35, 0.75], [0.35, 0.9], [0.2, 0.75]]);
+assert.equal(await ana.locator('.edit-quad').count(), 2); await btn(ana, 'Salvar território').click(); await ana.getByText('0 de 2 quadras feitas').first().waitFor();
 await ana.goto(`${URL_}#`); await ana.getByText('Bairro Novo').waitFor(); await shot(ana, '7-lista');
 
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
