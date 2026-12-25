@@ -415,9 +415,11 @@ const admin = {
     if (!Array.isArray(body.territories) || !Array.isArray(body.keep) || !body.territories.length || body.territories.length > 500 || body.keep.length > 1000) bad('Pedido inválido.');
     const made = body.territories.map((t) => ({
       id: random(12), number: text(t.number, 20, 'Número'), name: text(t.name, 100, 'Nome', false), group: String(t.group || ''),
-      view: JSON.stringify({ center: isPoint(t.center) ? t.center : bad('Pedido inválido.'), zoom: 17 }), blocks: Array.isArray(t.blocks) ? t.blocks.map(String) : bad('Pedido inválido.'),
+      view: JSON.stringify({ center: isPoint(t.center) ? t.center : bad('Pedido inválido.'), zoom: 17 }), blocks: Array.isArray(t.blocks) && t.blocks.length <= 300 ? t.blocks : bad('Pedido inválido.'),
     }));
-    const moves = JSON.stringify(made.flatMap((t) => t.blocks.map((b, i) => [b, t.id, i])));
+    const moves = JSON.stringify(made.flatMap((t) => t.blocks.flatMap((b, i) => (Array.isArray(b) ? [] : [[String(b), t.id, i]]))));
+    // No lugar do código de uma quadra pode vir um desenho: é quadra nova.
+    const fresh = JSON.stringify(made.flatMap((t) => t.blocks.flatMap((b, i) => (Array.isArray(b) ? [[random(12), t.id, i, JSON.stringify(points(b, 200))]] : []))));
     const from = `SELECT DISTINCT territory_id FROM blocks WHERE space_id = ?1 AND id IN (SELECT json_extract(value, '$[0]') FROM json_each(?2))`;
     const old = JSON.stringify((await db.prepare(from).bind(me.space_id, moves).all()).results.map((x) => x.territory_id));
     const busy = await db.prepare('SELECT t.number FROM territories t JOIN assignments a ON a.territory_id = t.id AND a.in_on IS NULL WHERE t.space_id = ?1 AND t.id IN (SELECT value FROM json_each(?2)) LIMIT 1').bind(me.space_id, old).first();
@@ -425,11 +427,13 @@ const admin = {
     const empty = 'IN (SELECT value FROM json_each(?2)) AND space_id = ?1 AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.territory_id =';
     await db.batch([
       db.prepare(`INSERT INTO territories (id, space_id, number, name, notes, kind, view, created_at)
-        SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.number'), json_extract(value, '$.name'), '', 'map', json_extract(value, '$.view'), ?3 FROM json_each(?2)`).bind(me.space_id, JSON.stringify(made), Date.now()),
+        SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.number'), json_extract(value, '$.name'), '', 'map', json_extract(value, '$.view'), ?3 FROM json_each(?2)`).bind(me.space_id, JSON.stringify(made.map(({ blocks, ...t }) => t)), Date.now()),
       db.prepare(`INSERT INTO territory_groups (territory_id, space_id, group_id)
         SELECT json_extract(j.value, '$.id'), ?1, g.id FROM json_each(?2) j JOIN groups g ON g.id = json_extract(j.value, '$.group') AND g.space_id = ?1`).bind(me.space_id, JSON.stringify(made)),
       db.prepare(`UPDATE blocks SET territory_id = j.t, pos = j.p, label = CAST(j.p + 1 AS TEXT)
         FROM (SELECT json_extract(value, '$[0]') AS b, json_extract(value, '$[1]') AS t, json_extract(value, '$[2]') AS p FROM json_each(?2)) j WHERE blocks.id = j.b AND blocks.space_id = ?1`).bind(me.space_id, moves),
+      db.prepare(`INSERT INTO blocks (id, territory_id, space_id, pos, label, shape)
+        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?1, json_extract(value, '$[2]'), CAST(json_extract(value, '$[2]') + 1 AS TEXT), json_extract(value, '$[3]') FROM json_each(?2)`).bind(me.space_id, fresh),
       db.prepare(`UPDATE territories SET number = j.n FROM (SELECT json_extract(value, '$[0]') AS t, json_extract(value, '$[1]') AS n FROM json_each(?2)) j WHERE territories.id = j.t AND territories.space_id = ?1`)
         .bind(me.space_id, JSON.stringify(body.keep.map(([id, number]) => [String(id), text(number, 20, 'Número')]))),
       ...['territory_groups', 'assignments'].map((table) => db.prepare(`DELETE FROM ${table} WHERE territory_id ${empty} ${table}.territory_id)`).bind(me.space_id, old)),

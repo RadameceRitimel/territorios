@@ -172,7 +172,7 @@ await btn(ana, 'Marcar a área').first().click(); await tapMap(ana, '#map', [[0.
 let [norte, sul] = (await call(ana, 'state', {})).groups; assert.equal(norte.area.length, 3); assert.equal(sul.color, '#f2c500');
 const zone = (y0, y1) => [[-50, y0], [350, y0], [350, y1], [-50, y1]].map(([x, y]) => { const q = at(x, y); return [q.lat, q.lon]; });
 await call(ana, 'group', { ...norte, area: zone(-50, 80) }); await call(ana, 'group', { ...sul, area: zone(80, 210) });
-await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText('2 territórios nos grupos.').waitFor(); await ana.locator('#teams').getByRole('button', { name: 'Todos 4' }).waitFor(); await shot(ana, '16-grupos');
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await ana.getByLabel('Preencher o que está sem quadra').uncheck(); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText('2 territórios nos grupos.').waitFor(); await ana.locator('#teams').getByRole('button', { name: 'Todos 4' }).waitFor(); await shot(ana, '16-grupos');
 const after = await call(ana, 'state', {}), part = (id) => after.territories.filter((x) => x.group_id === id);
 assert.equal((await call(ana, 'map', {})).blocks.length, before.blocks.length); assert.equal(after.territories.length, 4);
 assert.deepEqual(after.territories.map((x) => x.number).sort(), ['1', '2', '3', '4']);
@@ -186,6 +186,10 @@ const s1b = (await call(ana, 'territory', { id: s1.id })).blocks[0].id; assert.e
 assert.equal((await call(joao, 'divide', {})).status, 403); assert.equal(who.group_id, null);
 await joao.goto(`${URL_}#`); await joao.reload(); await joao.locator('#teams').getByRole('button', { name: /Norte/ }).waitFor(); await joao.locator('#whole .tag').first().waitFor(); await joao.waitForTimeout(500); await shot(joao, '17-pessoa-do-grupo');
 assert.equal(await joao.locator('#teams').getByRole('button', { name: /Sul/ }).count(), 0);
+// Preencher: a sobra dentro das áreas vira quadra, e o que já existia continua com as marcações
+await ana.goto(`${URL_}#`); await ana.goto(`${URL_}#grupos`); await btn(ana, 'Dividir as quadras').click(); await ana.locator('dialog').getByRole('button', { name: 'Dividir' }).click(); await ana.getByText(/territórios? nos grupos/).waitFor(); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '18-preenchido');
+const full = await call(ana, 'map', {}); assert.ok(full.blocks.length > before.blocks.length); for (const x of before.blocks) assert.ok(full.blocks.some((y) => y[3] === x[3]));
+assert.equal((await Promise.all((await call(ana, 'state', {})).territories.map((x) => call(ana, 'territory', { id: x.id })))).flatMap((x) => x.blocks).filter((x) => x.note === 'fica').length, 1);
 
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();

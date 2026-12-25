@@ -1,5 +1,5 @@
 /* global L */
-import { readBorders, fetchStreets, suggest, contains, areaKm2, findTowns, group, byArea, inOrder, nameAll } from './quadras.js';
+import { readBorders, fetchStreets, suggest, contains, areaKm2, findTowns, group, byArea, fillGaps, inOrder, nameAll } from './quadras.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -824,6 +824,7 @@ const adminPages = {
       ${groups.length && blocks.length ? `<section class="stack" id="areas"><p id="tip" class="note"></p><div class="map" id="map"></div><div class="row fill" id="tools"></div></section>` : ''}
       ${marked.length ? `<form class="card" id="split"><h2>Dividir pelos grupos</h2><p>As quadras dentro de cada área viram territórios daquele grupo, com números novos. As marcações das quadras continuam.</p>
         <label class="f">Quadras em cada território, mais ou menos<select name="size">${[5, 8, 10, 15, 20, 30].map((n) => `<option ${n === 10 ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" name="fill" checked>Preencher o que está sem quadra dentro das áreas</label>
         <p class="err"></p><button class="btn main">Dividir as quadras</button></form>` : ''}`;
     $('#add').onclick = () => groupDialog();
     $$('[data-edit]', view).forEach((b) => { b.onclick = () => groupDialog(groups[b.dataset.edit]); });
@@ -857,7 +858,7 @@ const adminPages = {
       };
       update();
     }
-    if (marked.length) onSubmit($('#split'), (d) => confirmBox({ title: 'Dividir as quadras pelos grupos?', text: 'Os territórios dentro das áreas são refeitos, com nome e número novos. As marcações das quadras continuam, mas o histórico de entregas desses territórios é apagado.', action: 'Dividir', run: () => splitByGroup(blocks, marked, +d.size) }));
+    if (marked.length) onSubmit($('#split'), (d) => confirmBox({ title: 'Dividir as quadras pelos grupos?', text: 'Os territórios dentro das áreas são refeitos, com nome e número novos. As marcações das quadras continuam, mas o histórico de entregas desses territórios é apagado.', action: 'Dividir', run: () => splitByGroup(blocks, border, marked, +d.size, !!d.fill) }));
   },
 
   ajustes() {
@@ -913,19 +914,20 @@ const adminPages = {
   },
 };
 
-async function splitByGroup(blocks, marked, target) {
+async function splitByGroup(blocks, border, marked, target, fill) {
   const list = blocks.filter(([, s]) => s.length > 2).map(([from, shape, , id]) => ({ id, from, shape, inside: [0, 1].map((i) => shape.reduce((n, q) => n + q[i], 0) / shape.length) }));
-  const parts = byArea(list, marked.map((g) => g.area)), moved = parts.flat();
-  if (!moved.length) throw new Error('Não há quadras dentro das áreas marcadas.');
-  const spots = moved.flatMap((b) => b.shape), lats = spots.map((q) => q[0]), lngs = spots.map((q) => q[1]);
+  const areas = marked.map((g) => g.area), parts = byArea(list, areas), moved = parts.flat();
+  const spots = [...moved.flatMap((b) => b.shape), ...areas.flat()], lats = spots.map((q) => q[0]), lngs = spots.map((q) => q[1]);
   const [s, n, w, e] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)];
   const roads = await fetchStreets([[s, w], [s, e], [n, e], [n, w]]);
+  if (fill) fillGaps(border, areas, list.map((b) => b.shape), roads).forEach((b) => { parts[b.area].push(b); });
+  if (!parts.flat().length) throw new Error('Não há quadras dentro das áreas marcadas.');
   const made = parts.flatMap((part, i) => inOrder([group(part, target)], roads.places).map((g) => ({ group: marked[i].id, list: g })));
   // Território que ainda tem quadra fora das áreas continua, com o que sobrou.
   const gone = new Set(moved.map((b) => b.id)), left = new Set(blocks.filter(([, , , id]) => !gone.has(id)).map(([id]) => id)), touched = new Set(moved.map((b) => b.from));
   const keep = state.territories.filter((t) => left.has(t.id) || !touched.has(t.id)).sort(byNumber), names = nameAll(made.map((m) => m.list), roads, keep.map((t) => t.name));
   await api('divide', {
-    territories: made.map((m, i) => ({ number: String(i + 1), name: names[i], group: m.group, center: m.list[0].inside, blocks: m.list.map((b) => b.id) })),
+    territories: made.map((m, i) => ({ number: String(i + 1), name: names[i], group: m.group, center: m.list[0].inside, blocks: m.list.map((b) => b.id || b.shape) })),
     keep: keep.map((t, i) => [t.id, String(made.length + i + 1)]),
   });
   lastView = null; chosen = null; await refresh(); go(''); toast(`${plural(made.length, 'território', 'territórios')} nos grupos.`);

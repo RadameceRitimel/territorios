@@ -280,6 +280,88 @@ export function byArea(blocks, areas) {
   return out;
 }
 
+// Preenche o que ficou sem quadra dentro das áreas dos grupos: casas na beirada, em rua sem saída ou em volta de terreno
+// vazio. As ruas continuam separando, e campo grande é repartido. Devolve [{ inside, shape, area }], sem furos nos desenhos.
+export function fillGaps(border, areas, shapes, streets) {
+  const p = plane(areas.flat()), pad = 2, s = Math.min(1, Math.sqrt(1.4e7 / (p.w * p.h)));
+  const W = Math.ceil(p.w * s) + pad * 2, H = Math.ceil(p.h * s) + pad * 2, N = W * H, near = [1, -1, W, -W];
+  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  const path = (pts) => { g.beginPath(); pts.forEach((pt, i) => { const [x, y] = p.to(pt); g[i ? 'lineTo' : 'moveTo'](x * s + pad, y * s + pad); }); };
+  const read = () => { const d = g.getImageData(0, 0, W, H).data, out = new Uint8Array(N); for (let i = 0; i < N; i += 1) out[i] = d[i * 4] > 127 ? 1 : 0; return out; };
+  const clear = () => { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff'; };
+  const owner = new Uint8Array(N);
+  areas.forEach((area, n) => { clear(); path(area); g.fill(); const on = read(); for (let i = 0; i < N; i += 1) if (on[i] && !owner[i]) owner[i] = n + 1; });
+  clear(); if (border) { path(border); g.fill(); } else g.fillRect(0, 0, W, H);
+  g.fillStyle = g.strokeStyle = '#000'; g.lineCap = g.lineJoin = 'round'; g.lineWidth = 2;
+  shapes.forEach((shape) => { path(shape); g.closePath(); g.fill(); g.stroke(); });
+  for (const e of withoutDeadEnds(streets, [[0, 0], [p.w, 0], [p.w, p.h], [0, p.h]].map(p.from))) { g.lineWidth = Math.max(2, e.width * s); path(e.points); g.stroke(); }
+  const free = read();
+  for (let i = 0; i < N; i += 1) { const x = i % W; if (!owner[i] || x < 2 || x > W - 3 || i < 2 * W || i >= N - 2 * W) free[i] = 0; }
+
+  const dist = new Float32Array(N), D = Math.SQRT2, core = Math.max(1.5, 4 * s);
+  for (let i = W; i < N - W; i += 1) if (free[i]) dist[i] = Math.min(dist[i - 1] + 1, dist[i - W] + 1, dist[i - W - 1] + D, dist[i - W + 1] + D);
+  for (let i = N - W - 1; i >= W; i -= 1) if (free[i]) dist[i] = Math.min(dist[i], dist[i + 1] + 1, dist[i + W] + 1, dist[i + W + 1] + D, dist[i + W - 1] + D);
+
+  // Pedaços ligados dentro de uma lista de pontos.
+  const mark = new Uint8Array(N);
+  const pieces = (list) => {
+    const out = [];
+    list.forEach((i) => { mark[i] = 1; });
+    for (const first of list) {
+      if (!mark[first]) continue;
+      const piece = [first]; mark[first] = 0;
+      for (let n = 0; n < piece.length; n += 1) for (const d of near) { const b = piece[n] + d; if (mark[b]) { mark[b] = 0; piece.push(b); } }
+      out.push(piece);
+    }
+    return out;
+  };
+  const least = 500 * s * s, field = 200000 * s * s;
+  const halve = (piece) => {
+    if (piece.length < least) return [];
+    if (piece.length < field * 1.5) return [piece];
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    for (const i of piece) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const at = x1 - x0 > y1 - y0 ? (i) => i % W : (i) => Math.floor(i / W), sorted = piece.map(at).sort((a, b) => a - b), mid = sorted[sorted.length >> 1];
+    return [...pieces(piece.filter((i) => at(i) < mid)), ...pieces(piece.filter((i) => at(i) >= mid))].flatMap(halve);
+  };
+  const inner = []; for (let i = 0; i < N; i += 1) if (dist[i] > core) inner.push(i);
+  const label = new Int32Array(N), done = [];
+  for (const whole of pieces(inner)) {
+    if (whole.length < least) continue;
+    const count = areas.map(() => 0); whole.forEach((i) => { count[owner[i] - 1] += 1; });
+    // Sobra pequena do outro lado do traço vai junto; pedaço que atravessa mesmo dois grupos é cortado no traço.
+    const main = count.indexOf(Math.max(...count));
+    const parts = count[main] > whole.length * 0.85 ? [[main, whole]] : areas.flatMap((_, n) => (count[n] ? pieces(whole.filter((i) => owner[i] === n + 1)).map((x) => [n, x]) : []));
+    for (const [area, part] of parts) for (const piece of halve(part)) { done.push({ area, piece }); for (const i of piece) label[i] = done.length; }
+  }
+  // Volta a encostar na rua, na quadra vizinha e no traço.
+  let edge = done.flatMap(({ piece }) => piece.filter((i) => near.some((d) => !label[i + d])));
+  for (let n = 0; n < Math.ceil(core * 1.5) && edge.length; n += 1) { const next = []; for (const a of edge) for (const d of near) if (free[a + d] && !label[a + d]) { label[a + d] = label[a]; done[label[a] - 1].piece.push(a + d); next.push(a + d); } edge = next; }
+
+  return done.map(({ area, piece }, n) => {
+    const id = n + 1;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0, best = piece[0];
+    for (const i of piece) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (dist[i] > dist[best]) best = i; }
+    // Um desenho não pode ter furo: abre um corte fino do furo até a beirada.
+    const w = x1 - x0 + 3, hh = y1 - y0 + 3, seen = new Uint8Array(w * hh), at = (k) => (Math.floor(k / w) + y0 - 1) * W + (k % w) + x0 - 1;
+    const flood = (from) => { const list = [from]; seen[from] = 1; for (let k = 0; k < list.length; k += 1) { const x = list[k] % w, y = Math.floor(list[k] / w); for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) { const xx = x + dx, yy = y + dy, q = yy * w + xx; if (xx >= 0 && yy >= 0 && xx < w && yy < hh && !seen[q] && label[at(q)] !== id) { seen[q] = 1; list.push(q); } } } return list; };
+    flood(0);
+    for (let k = 0; k < seen.length; k += 1) {
+      if (seen[k] || label[at(k)] === id) continue;
+      const hole = flood(k);
+      if (hole.length < 150 * s * s) { hole.forEach((q) => { label[at(q)] = id; }); continue; }
+      for (let i = at(k) - W; label[i] === id; i -= W) { label[i] = 0; if (label[i + 1] === id) label[i + 1] = 0; }
+    }
+    // O corte pode soltar um cantinho: fica o pedaço maior.
+    const [main, ...bits] = pieces(piece.filter((i) => label[i] === id)).sort((a, b) => b.length - a.length);
+    bits.flat().forEach((i) => { label[i] = 0; });
+    best = main.reduce((a, b) => (dist[b] > dist[a] ? b : a));
+    const back = ([x, y]) => p.from([(x - pad) / s, (y - pad) / s]), shape = simplifyRing(trace(label, id, W), Math.max(1.2, 2.5 * s), 180);
+    return { area, inside: back([(best % W) + 0.5, Math.floor(best / W) + 0.5]), shape: shape.map(back) };
+  }).filter((b) => b.shape.length > 2);
+}
+
 // Ordem da numeração: começa no centro da cidade maior e vai para o vizinho mais próximo; povoados e sítios ficam por último.
 export function inOrder(towns, places) {
   towns = towns.filter((groups) => groups.length);
