@@ -152,13 +152,20 @@ await btn(ana, 'Congregação').click(); await btn(ana, 'Dividir em territórios
 await ana.getByText('3 territórios, com 30 quadras no total.').waitFor(); await shot(ana, '14-territorios');
 await ana.selectOption('#size', '15'); await ana.getByText('2 territórios, com 30 quadras no total.').waitFor();
 await btn(ana, 'Criar 2 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 2 territórios criados.').waitFor();
-let list = (await call(ana, 'state', {})).territories.filter((x) => x.name === 'Vila Teste'); assert.deepEqual(list.map((x) => x.total), [15, 15]);
+let list = (await call(ana, 'state', {})).territories.filter((x) => x.name.startsWith('Vila Teste')); assert.deepEqual(list.map((x) => x.name), ['Vila Teste 1', 'Vila Teste 2']); assert.deepEqual(list.map((x) => x.total), [15, 15]);
+// O mapa da tela inicial mostra todos juntos, e tocar em um abre
+await ana.goto(`${URL_}#`); await ana.locator('#whole .tag').first().waitFor(); await shot(ana, '15-mapa-geral');
+await ana.locator('#whole').getByTitle(`Território ${list[1].number}`).click(); await ana.getByRole('heading', { name: `${list[1].number} · ${list[1].name}` }).waitFor(); assert.match(ana.url(), new RegExp(list[1].id));
+for (const x of list) await call(ana, 'remove', { id: x.id });
+await ana.goto(`${URL_}#sugerir`); await ana.setInputFiles('#file input', kml(['Congregação', -2000, -2000, 3000, 3000]));
+await btn(ana, 'Criar 3 territórios').click(); await btn(ana, 'Criar').click(); await ana.getByText('Pronto: 3 territórios criados.').waitFor();
 await btn(ana, 'Desfazer: apagar os que acabei de criar').click(); await ana.getByText('Desfeito.').waitFor(); assert.equal((await call(ana, 'state', {})).territories.length, 3);
 
 // Outra congregação não enxerga nada; a cópia de segurança leva tudo para ela
 await ana.goto(`${URL_}#ajustes`); const wait = ana.waitForEvent('download'); await btn(ana, 'Baixar cópia').click(); const file = await (await wait).path();
 const bia = await device({ colorScheme: 'dark' }); await start(bia, 'Outra Congregação', 'Bia Souza'); await btn(bia, 'Criar').click();
 await bia.getByText('Vamos cadastrar').waitFor(); await shot(bia, '8-escuro');
+assert.deepEqual((await call(bia, 'map', {})).blocks, []);
 const other = await call(ana, 'territory', { id: tid });
 for (const [a, b] of [['territory', { id: tid }], ['image', { id: other.imageId }], ['mark', { id: other.blocks[0].id, status: 2, date: '2026-01-01' }], ['remove', { id: tid }], ['save', { id: tid, number: '1', kind: 'map', blocks: [] }], ['save', { number: '9', kind: 'image', imageId: other.imageId, imgW: 9, imgH: 9, blocks: [] }]]) assert.equal((await call(bia, a, b)).status, 400, a);
 await bia.goto(`${URL_}#ajustes`);

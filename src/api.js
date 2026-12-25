@@ -177,6 +177,10 @@ const open = {
 
 // Ações de quem já entrou.
 const member = {
+  async map({ db, me }) {
+    const rows = await db.prepare(`SELECT b.territory_id AS id, b.shape FROM blocks b JOIN territories t ON t.id = b.territory_id WHERE t.space_id = ? AND t.kind = 'map' ORDER BY b.pos`).bind(me.space_id).all();
+    return { blocks: rows.results.map((b) => [b.id, JSON.parse(b.shape)]) };
+  },
   async territory({ db, me, body }) {
     const t = await territoryOf(db, me, body.id);
     const [blocks, history] = await db.batch([

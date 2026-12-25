@@ -1,5 +1,5 @@
 /* global L */
-import { readBorders, fetchStreets, suggest, contains, areaKm2, findTowns, group, placeName } from './quadras.js';
+import { readBorders, fetchStreets, suggest, contains, areaKm2, findTowns, group, nameAll } from './quadras.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -270,6 +270,45 @@ const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerC
 const bar = (t) => `<div class="bar" aria-hidden="true"><i style="width:${(100 * t.done) / (t.total || 1)}%"></i><b style="width:${(100 * t.partial) / (t.total || 1)}%"></b></div>`;
 const progress = (t) => (t.total ? `${t.done} de ${plural(t.total, 'quadra feita', 'quadras feitas')}${t.partial ? `, ${t.partial} em parte` : ''}` : 'Nenhuma quadra no mapa');
 
+// Mapa da tela inicial, com todos os territórios. Devolve a função que mostra só os encontrados na busca.
+let lastView = null;
+async function wholeMap(all, blocks) {
+  const shapes = new Map(all.map((t) => [t.id, []]));
+  blocks.forEach(([id, shape]) => shapes.get(id)?.push(shape));
+  const map = await buildMap('page', $('#map'), { kind: 'map', blocks: blocks.map(([, shape]) => ({ shape })) });
+  const everything = map.getBounds(), mid = (i) => blocks.map(([, s]) => s[0][i]).sort((a, b) => a - b)[blocks.length >> 1];
+  // Começa perto da maior parte dos territórios; os sítios distantes deixariam a cidade minúscula.
+  const center = L.latLng(mid(0), mid(1)), close = blocks.map(([, s]) => s).filter((s) => center.distanceTo(s[0]) < 4000);
+  if (lastView) map.setView(lastView.center, lastView.zoom, { animate: false });
+  else map.fitBounds(L.latLngBounds(close.flat()).pad(0.03), { maxZoom: 17, animate: false });
+  map.on('moveend', () => { lastView = { center: map.getCenter(), zoom: map.getZoom() }; });
+  $('#fit').onclick = () => map.fitBounds(everything);
+  const layer = L.layerGroup().addTo(map);
+  let tags = [];
+  // De longe os números ficariam um em cima do outro: mostra os que cabem.
+  const thin = () => {
+    const kept = [];
+    tags.forEach((tag) => {
+      const at = map.latLngToContainerPoint(tag.getLatLng()), fits = kept.every((q) => Math.abs(q.x - at.x) > 34 || Math.abs(q.y - at.y) > 26);
+      if (fits) { kept.push(at); tag.addTo(layer); } else tag.remove();
+    });
+  };
+  map.on('zoomend', thin);
+  return (found) => {
+    layer.clearLayers(); tags = [];
+    found.forEach((t) => {
+      const list = shapes.get(t.id);
+      if (!list?.length) return;
+      const color = GROUPS[all.indexOf(t) % GROUPS.length], open = () => go(`territorio-${t.id}`);
+      list.forEach((s) => (s.length > 2 ? L.polygon(s, { color, weight: 2, fillOpacity: 0.5 }) : L.circleMarker(s[0], { color, radius: 9, fillOpacity: 0.5 })).on('click', open).addTo(layer));
+      const centers = list.map((s) => L.latLngBounds(s).getCenter()), avg = L.latLng(centers.reduce((n, c) => n + c.lat, 0) / centers.length, centers.reduce((n, c) => n + c.lng, 0) / centers.length);
+      const at = centers.reduce((a, b) => (avg.distanceTo(b) < avg.distanceTo(a) ? b : a));
+      tags.push(L.marker(at, { title: `Território ${t.number}`, icon: L.divIcon({ className: 'tag', iconSize: [34, 30], html: `<span style="border-color:${color}">${h(t.number)}</span>` }) }).on('click', open));
+    });
+    thin();
+  };
+}
+
 const FILTERS = [['', 'Todos'], ['out', 'Com alguém'], ['free', 'Disponíveis']];
 let filter = '', query = '';
 
@@ -286,6 +325,7 @@ const pages = {
       return;
     }
     view.innerHTML = `<div class="head wrap"><h1>Territórios</h1>${admin ? '<a class="btn" href="#sugerir">Criar com arquivo</a><a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
+      ${all.some((t) => t.kind === 'map' && t.total) ? '<section class="stack" id="whole"><div class="map small" id="map"></div><div class="head"><p class="small muted" style="flex:1">Mapa da congregação. Cada cor é um território: toque em um para abrir.</p><button class="btn" id="fit">Ver tudo</button></div></section>' : ''}
       <div class="stack"><input type="search" id="q" placeholder="Procurar número, nome ou pessoa" aria-label="Procurar" value="${h(query)}">
       <div class="row" id="filters">${FILTERS.map(([k, name]) => `<button class="btn" data-k="${k}">${name}</button>`).join('')}</div></div><div class="list"></div>`;
     const draw = () => {
@@ -293,10 +333,18 @@ const pages = {
       const found = all.filter((t) => (!filter || (filter === 'out') === !!t.person) && plain(`${t.number} ${t.name} ${t.person || ''}`).includes(plain(query)));
       $('.list', view).innerHTML = found.map((t) => `<a class="card terr" href="#territorio-${t.id}"><div class="head"><span class="n">${h(t.number)}</span><h3>${h(t.name)}</h3></div>${bar(t)}<small>${progress(t)}</small>
         <small class="muted">${t.person ? `Com ${h(t.person)} desde ${br(t.out_on)}` : t.closed_on ? `Disponível. Devolvido em ${br(t.closed_on)}` : 'Disponível'}</small></a>`).join('') || '<p class="muted">Nada encontrado.</p>';
+      paint(found);
     };
     $('#q').oninput = (e) => { query = e.target.value; draw(); };
     $('#filters').onclick = (e) => { if (e.target.dataset.k !== undefined) { filter = e.target.dataset.k; draw(); } };
+    let paint = () => {};
     draw();
+    if (!$('#whole')) return;
+    try {
+      const { blocks } = await api('map');
+      if (!current()) return;
+      paint = await wholeMap(all, blocks); draw();
+    } catch (e) { if (current()) { $('#whole').remove(); toast(e.message); } }
   },
 
   async territorio(id, current) {
@@ -428,7 +476,7 @@ const adminPages = {
         <button class="btn main" id="make"></button></div>`;
     const busy = (text) => { $('#busy').hidden = !text; $('#busy').textContent = text || ''; };
     const pause = () => new Promise((done) => { setTimeout(done, 30); });
-    let towns = [], groups = [], places = [], map, layer;
+    let towns = [], groups = [], roads = [], map, layer;
     const off = new Set();
     const draw = () => {
       layer.clearLayers();
@@ -442,7 +490,7 @@ const adminPages = {
       $('#pick').hidden = $('#result').hidden = true;
       try {
         busy('Buscando as ruas dentro da borda. Pode levar até um minuto…');
-        const streets = await fetchStreets(area.points); places = streets.places; towns = [];
+        const streets = await fetchStreets(area.points); roads = streets; towns = [];
         const found = findTowns(area.points, streets);
         for (const [i, town] of found.entries()) {
           if (!current()) return;
@@ -471,19 +519,20 @@ const adminPages = {
     $('#make').onclick = () => {
       const list = groups.filter((_, i) => !off.has(i));
       confirmBox({ title: `Criar ${plural(list.length, 'território', 'territórios')}?`, text: 'Eles entram junto com os que você já tem. Dá para mudar cada um depois, e desfazer logo em seguida.', action: 'Criar', run: async () => {
-        const made = []; let failed = '';
+        const made = [], names = nameAll(list, roads, state.territories.map((t) => t.name)); let failed = '';
         dialog.close(); $('#result').hidden = true; unsaved = true;
         const first = +nextNumber();
         try {
           for (const g of list) {
             busy(`Criando ${made.length + 1} de ${list.length}. Não feche o app…`);
-            const { id } = await api('save', { number: String(first + made.length), name: placeName(places, g), notes: '', kind: 'map', view: { center: g[0].inside, zoom: 17 }, blocks: g.map((b, i) => ({ label: String(i + 1), shape: b.shape })) });
+            const { id } = await api('save', { number: String(first + made.length), name: names[made.length], notes: '', kind: 'map', view: { center: g[0].inside, zoom: 17 }, blocks: g.map((b, i) => ({ label: String(i + 1), shape: b.shape })) });
             made.push(id);
           }
         } catch (e) { failed = e.message; }
         unsaved = false;
         if (!current()) return;
         dropMap('page'); wholeBorder = null;
+        lastView = null;
         busy(failed ? `Parou depois de ${made.length} de ${list.length}: ${failed}` : `Pronto: ${plural(made.length, 'território criado', 'territórios criados')}.`);
         $('#result').innerHTML = `<a class="btn main" href="#">Ver os territórios</a>${made.length ? '<button class="btn bad" id="undo">Desfazer: apagar os que acabei de criar</button>' : ''}`; $('#result').hidden = false;
         if (made.length) $('#undo').onclick = async (e) => {

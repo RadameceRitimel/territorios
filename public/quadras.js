@@ -108,7 +108,7 @@ export async function fetchStreets(border) {
       if (!res.ok) continue;
       const { elements, remark } = await res.json();
       if (remark && !elements.length) continue;
-      const streets = elements.filter((x) => x.nodes && x.geometry).map((x) => ({ width: WIDTH[x.tags.highway] || 8, homes: /residential|living_street/.test(x.tags.highway), nodes: x.nodes, points: x.geometry.map((g) => [g.lat, g.lon]) }));
+      const streets = elements.filter((x) => x.nodes && x.geometry).map((x) => ({ name: x.tags.name || '', width: WIDTH[x.tags.highway] || 8, homes: /residential|living_street/.test(x.tags.highway), nodes: x.nodes, points: x.geometry.map((g) => [g.lat, g.lon]) }));
       streets.places = elements.filter((x) => x.type === 'node').map((x) => ({ name: x.tags.name, at: [x.lat, x.lon] }));
       return streets;
     } catch { /* tenta o próximo servidor */ }
@@ -260,10 +260,50 @@ export function group(blocks, target) {
   return split(blocks.map((b) => { b.m = p.to(b.inside); return b; }), Math.max(1, Math.round(blocks.length / target))).map((g) => g.sort((a, b) => order.get(a) - order.get(b)));
 }
 
-export function placeName(places, blocks) {
-  const at = blocks.reduce((s, b) => [s[0] + b.inside[0] / blocks.length, s[1] + b.inside[1] / blocks.length], [0, 0]);
+function placeName(places, blocks) {
+  const at = blocks.reduce((sum, b) => [sum[0] + b.inside[0] / blocks.length, sum[1] + b.inside[1] / blocks.length], [0, 0]);
   const near = places.map((q) => ({ name: q.name, d: Math.hypot(q.at[0] - at[0], q.at[1] - at[1]) * 111320 })).sort((a, b) => a.d - b.d)[0];
   return near && near.d < 1200 ? near.name : '';
+}
+
+// Ruas com nome que passam encostadas nas quadras, da que mais encosta para a que menos encosta.
+function streetNames(p, streets, blocks) {
+  const edges = blocks.flatMap(({ shape }) => { const q = shape.map(p.to); return q.map((a, i) => [a, q[(i + 1) % q.length]]); });
+  const xs = edges.map(([a]) => a[0]), ys = edges.map(([a]) => a[1]), far = 20;
+  const [x0, x1, y0, y1] = [Math.min(...xs) - far, Math.max(...xs) + far, Math.min(...ys) - far, Math.max(...ys) + far];
+  const near = ([x, y]) => edges.some(([[ax, ay], [bx, by]]) => {
+    const dx = bx - ax, dy = by - ay, k = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(ax + k * dx - x, ay + k * dy - y) < far;
+  });
+  const total = new Map();
+  for (const { name, points } of streets) {
+    if (!name) continue;
+    const q = points.map(p.to);
+    for (let i = 1; i < q.length; i += 1) {
+      const [a, b] = [q[i - 1], q[i]], long = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.ceil(long / 40);
+      for (let n = 0; n < steps; n += 1) {
+        const k = (n + 0.5) / steps, at = [a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])];
+        if (at[0] > x0 && at[0] < x1 && at[1] > y0 && at[1] < y1 && near(at)) total.set(name, (total.get(name) || 0) + long / steps);
+      }
+    }
+  }
+  return [...total].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+}
+
+// Bairro e rua principal. Nenhum nome se repete: quem não tem rua sobrando ganha um número.
+export function nameAll(groups, streets, taken = []) {
+  const used = new Set(taken), usedStreets = new Set();
+  return groups.map((blocks) => {
+    const p = plane(blocks.flatMap((b) => b.shape)), place = placeName(streets.places, blocks);
+    const all = streetNames(p, streets, blocks), free = all.filter((name) => !usedStreets.has(name));
+    const options = [...free, ...all].map((name) => (place ? `${place}, ${name}` : name));
+    let name = options.find((x) => !used.has(x));
+    for (let n = 1; !name; n += 1) { const x = `${place || 'Território'} ${n}`; if (!used.has(x)) name = x; }
+    const street = all.find((x) => name.endsWith(x));
+    if (street) usedStreets.add(street);
+    used.add(name);
+    return name.slice(0, 100);
+  });
 }
 
 // Contorno de fora de uma quadra, andando pelos cantos dos pontos com a quadra sempre à direita.
