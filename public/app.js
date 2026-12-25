@@ -281,11 +281,11 @@ const pages = {
     const all = state.territories.sort(byNumber), { admin } = state.me;
     if (!all.length) {
       view.innerHTML = `<div class="narrow"><div class="card"><h1>${admin ? 'Vamos cadastrar o primeiro território' : 'Nenhum território ainda'}</h1>
-        <p>${admin ? 'Você pode usar uma foto do cartão que já tem ou marcar as quadras direto na imagem de satélite.' : 'Quando o administrador cadastrar os territórios, eles aparecem aqui.'}</p>
-        ${admin ? '<a class="btn main" href="#sugerir">Sugerir com arquivo do Google My Maps</a><a class="btn" href="#editar">Cadastrar território</a>' : ''}</div></div>`;
+        <p>${admin ? 'Se você tem o arquivo do Google My Maps com a borda da congregação, o app cria os territórios e as quadras sozinho. Se não tem, cadastre um por um, com a foto do cartão ou o satélite.' : 'Quando o administrador cadastrar os territórios, eles aparecem aqui.'}</p>
+        ${admin ? '<a class="btn main" href="#sugerir">Criar tudo com o arquivo do mapa</a><a class="btn" href="#editar">Cadastrar um por um</a>' : ''}</div></div>`;
       return;
     }
-    view.innerHTML = `<div class="head wrap"><h1>Territórios</h1>${admin ? '<a class="btn" href="#sugerir">Sugerir</a><a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
+    view.innerHTML = `<div class="head wrap"><h1>Territórios</h1>${admin ? '<a class="btn" href="#sugerir">Criar com arquivo</a><a class="btn main" href="#editar">Cadastrar</a>' : ''}</div>
       <div class="stack"><input type="search" id="q" placeholder="Procurar número, nome ou pessoa" aria-label="Procurar" value="${h(query)}">
       <div class="row" id="filters">${FILTERS.map(([k, name]) => `<button class="btn" data-k="${k}">${name}</button>`).join('')}</div></div><div class="list"></div>`;
     const draw = () => {
@@ -418,7 +418,7 @@ const GROUPS = ['#e4572e', '#2e86ab', '#8f5bd1', '#e0a100', '#1f9d6b', '#d6458b'
 const adminPages = {
   // Da borda da congregação para vários territórios de uma vez.
   sugerir(_, current) {
-    view.innerHTML = `${header('Sugerir territórios')}
+    view.innerHTML = `${header('Criar com o arquivo do mapa')}
       <div class="card" id="pick"><p>Use o arquivo do Google My Maps com a borda da congregação. O app acha as quadras pelas ruas e divide em territórios. Nada é criado antes de você confirmar.</p>
         <label class="btn main" id="file"><input type="file"><span>Escolher arquivo</span></label>
         <p class="muted small">No Google My Maps: menu do mapa, "Exportar para KML/KMZ".</p></div>
@@ -457,6 +457,7 @@ const adminPages = {
         L.polygon(area.points, { color: '#ffd34d', weight: 4, dashArray: '10 8', fill: false, interactive: false }).addTo(map);
         layer = L.layerGroup().addTo(map);
         map.on('click', (e) => { const i = groups.findIndex((g) => g.some((b) => contains(b.shape, [e.latlng.lat, e.latlng.lng]))); if (i < 0) return; if (!off.delete(i)) off.add(i); draw(); });
+        map.fitBounds(L.latLngBounds(towns[0].flatMap((b) => b.shape)).pad(0.05), { animate: false }); // começa na cidade maior, não na borda toda
         regroup();
       } catch (e) { if (!current()) return; busy(''); $('#pick').hidden = false; toast(e.message); }
     };
@@ -499,6 +500,7 @@ const adminPages = {
     if (!current()) return;
     let image = null, map, layer, drawing = null, placing = false, bordering = false, hints = null;
     view.innerHTML = `${header(id ? `Editar ${t.number}` : 'Cadastrar território', id ? `territorio-${id}` : '')}
+      ${id ? '' : '<p class="note">Tem o arquivo do Google My Maps com a borda da congregação? O app cria todos os territórios de uma vez.<br><a href="#sugerir"><b>Criar tudo com o arquivo do mapa</b></a></p>'}
       <form id="ed"><div class="card"><h2>1. Identificação</h2>
         <label class="f">Número<input name="number" required maxlength="20" value="${h(t.number)}"></label>
         <label class="f">Nome ou bairro<input name="name" maxlength="100" value="${h(t.name)}"></label>

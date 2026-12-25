@@ -58,7 +58,7 @@ await btn(ana, 'Criar').click();
 await ana.getByText('Vamos cadastrar o primeiro território').waitFor();
 
 // Território por foto
-await ana.getByRole('link', { name: 'Cadastrar território' }).click();
+await ana.getByRole('link', { name: 'Cadastrar um por um' }).click();
 await ana.fill('[name=name]', 'Centro <b>x</b>');
 await ana.setInputFiles('#photo input', await photo(ana));
 await btn(ana, 'Desenhar quadra').click();

@@ -25,7 +25,7 @@ o app monta o convite com o endereço, o usuário e a senha provisória.
 O jeito mais rápido é partir da borda da congregação:
 
 1. No [Google My Maps](https://www.google.com/mymaps), abra o mapa da congregação, toque nos três pontinhos e em **Exportar para KML/KMZ**.
-2. No app, em **Territórios**, toque em **Sugerir** e escolha o arquivo.
+2. No app, toque em **Criar tudo com o arquivo do mapa** (ou **Criar com arquivo**, se já houver territórios) e escolha o arquivo.
 3. O app lê as ruas do OpenStreetMap e sugere as quadras, já separadas em territórios. Escolha quantas quadras cada um deve ter e toque em **Criar**. Dá para desfazer.
 4. Depois, em cada território, toque em **Editar** para tirar, juntar, dividir ou desenhar quadras.
 
