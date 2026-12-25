@@ -1,0 +1,22 @@
+{
+  "name": "territorios",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/fluxo.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.0.0",
+    "wrangler": "^4.45.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Banco onde ficam os territórios, os mapas e os acessos. Pode deixar como está."
+      }
+    }
+  },
+  "description": "App de territórios para congregações"
+}
