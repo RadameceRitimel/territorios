@@ -40,7 +40,7 @@ input[type=file]:focus-visible+*{outline:3px solid #d59e29}
 .err{color:var(--red);font-weight:bold}.err:empty{display:none}
 .note{background:var(--soft);border-radius:10px;padding:12px 14px;font-size:.92rem}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;display:flex}
-.bar i{background:#8f35dc}.bar b{background:#d3adf7}
+.bar i{background:#f27a12}.bar b{background:#ffc79b}
 .list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
 .terr{display:flex;gap:12px;align-items:center;text-decoration:none;padding:10px 12px}.terr div{flex:1}.terr small{display:block}
 .terr .n{background:var(--deep);color:#fff;border-radius:9px;padding:6px 11px;font-weight:bold;min-width:42px;text-align:center;flex:none;max-width:45%;overflow-wrap:anywhere}

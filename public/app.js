@@ -80,9 +80,9 @@ async function imageData(id) {
   return images.get(id);
 }
 
-// Cor pela quantidade de vezes que a quadra foi feita no ano de serviço: tons de roxo, cor que nenhum grupo usa.
+// Cor pela quantidade de vezes que a quadra foi feita no ano de serviço: tons de laranja, cor que nenhum grupo usa.
 // O mais claro é a quadra feita em parte.
-const TIMES = ['#ffffff', '#b878f3', '#8f35dc', '#5f0fa3', '#2c0052'], PART = '#e3c6fd';
+const TIMES = ['#ffffff', '#ffb173', '#f27a12', '#b54a00', '#5a2500'], PART = '#ffdcc0';
 const markColor = (b) => (b.times ? TIMES[Math.min(4, b.times)] : b.part ? PART : TIMES[0]);
 const timesText = (b) => `${plural(b.times, 'vez', 'vezes')}${b.part ? ' · em parte' : ''}`;
 const legend = (intro) => `<p class="legend small"><b>${intro}</b>${[[TIMES[0], 'Falta'], [PART, 'Em parte'], [TIMES[1], '1 vez'], [TIMES[2], '2 vezes'], [TIMES[3], '3 vezes'], [TIMES[4], '4 vezes ou mais']].map(([c, name]) => `<span>${dot(c)}${name}</span>`).join('')}</p>`;
@@ -357,7 +357,7 @@ const yearName = () => { const y = +state.year.slice(0, 4); return `${y}/${y + 1
 const progress = (t) => (t.total ? `${t.done} de ${plural(t.total, 'quadra feita', 'quadras feitas')}${t.partial ? `, ${t.partial} em parte` : ''}` : 'Nenhuma quadra no mapa');
 
 // Grupos: cada um tem uma cor. O que não é de nenhum grupo é trabalhado por todos juntos.
-const PALETTE = [['#d93636', 'Vermelho'], ['#2f6fd6', 'Azul'], ['#f2c500', 'Amarelo'], ['#1c1c1c', 'Preto'], ['#e8811a', 'Laranja'], ['#e065a5', 'Rosa'], ['#7a4a26', 'Marrom']];
+const PALETTE = [['#d93636', 'Vermelho'], ['#2f6fd6', 'Azul'], ['#f2c500', 'Amarelo'], ['#1c1c1c', 'Preto'], ['#8a4fc7', 'Roxo'], ['#e065a5', 'Rosa']];
 const COMMON = '#35a853';
 const team = (id) => state.groups?.find((g) => g.id === id);
 const teamColor = (id) => (state.groups?.length ? team(id)?.color || COMMON : null);
@@ -483,7 +483,7 @@ const pages = {
       <div class="stack">${state.groups?.length ? `<p>${dot(teamColor(t.group))} <b>${h(teamName(t.group))}</b></p>` : ''}<div class="between row total"><p class="small">${progress(count)}${count.total ? ` · faltam ${count.total - count.done}` : ''}.<br><span class="muted">Ano de serviço ${yearName()}</span></p><strong class="big">${percent(count)}%</strong></div>${bar(count)}
       ${count.total ? `<p class="small">Toque em uma quadra para registrar.</p>${legend('Cor de cada quadra neste ano de serviço:')}` : ''}
       <div class="map" id="map"></div></div>
-      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}${b.times > 1 ? ';color:#fff' : ''}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
+      <div class="quads">${t.blocks.map((b, i) => `<button class="btn quad" data-i="${i}"><span class="st" aria-hidden="true" ${b.times || b.part ? `style="border-color:${markColor(b)};background:${markColor(b)}${b.times > 2 ? ';color:#fff' : ''}"` : ''}>${b.times || (b.part ? '½' : '')}</span><b>Quadra ${h(b.label)}</b>${last(b)}</button>`).join('')}</div>
       ${t.notes ? `<div class="card"><h2>Observações do território</h2><p class="pre">${h(t.notes)}</p></div>` : ''}
       <div class="card"><h2>Com quem está</h2>
         <p>${now ? `<b>${h(now.person)}</b>, desde ${br(now.out_on)}<br><small class="muted">Desde a entrega: ${doneSince(t.blocks, now.out_on)} de ${plural(count.total, 'quadra feita', 'quadras feitas')}</small>` : 'Disponível'}</p>
@@ -760,7 +760,7 @@ function pickArea(areas, title, use) {
   // Espera a janela terminar de fechar, porque a escolha pode abrir outra.
   $$('[data-i]', dialog).forEach((b) => { b.onclick = () => { dialog.addEventListener('close', () => setTimeout(() => use(areas[b.dataset.i])), { once: true }); dialog.close(); }; });
 }
-const GROUPS = ['#e4572e', '#2e86ab', '#7a4a26', '#e0a100', '#1f9d6b', '#d6458b', '#3f5fd0', '#7a8b1f'];
+const GROUPS = ['#c2334d', '#2e86ab', '#8f5bd1', '#e0a100', '#1f9d6b', '#d6458b', '#3f5fd0', '#7a8b1f'];
 
 const adminPages = {
   // Da borda da congregação para vários territórios de uma vez.
