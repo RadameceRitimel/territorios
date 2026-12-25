@@ -278,7 +278,7 @@ async function wholeMap(all, blocks, border) {
   const map = await buildMap('page', $('#map'), { kind: 'map', view: { border }, blocks: blocks.map(([, shape]) => ({ shape })) });
   const everything = map.getBounds(), mid = (i) => blocks.map(([, s]) => s[0][i]).sort((a, b) => a - b)[blocks.length >> 1];
   // Começa perto da maior parte dos territórios; os sítios distantes deixariam a cidade minúscula.
-  const center = L.latLng(mid(0), mid(1)), close = blocks.map(([, s]) => s).filter((s) => center.distanceTo(s[0]) < 4000);
+  const center = L.latLng(mid(0), mid(1)), close = blocks.map(([, s]) => s).filter((s) => center.distanceTo(s[0]) < 2500);
   if (lastView) map.setView(lastView.center, lastView.zoom, { animate: false });
   else map.fitBounds(L.latLngBounds(close.flat()).pad(0.03), { maxZoom: 17, animate: false });
   map.on('moveend', () => { lastView = { center: map.getCenter(), zoom: map.getZoom() }; });
